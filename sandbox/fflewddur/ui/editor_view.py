@@ -7,7 +7,7 @@ it scrolls rather than squashes; the waveform keeps its place above it.
 
 from __future__ import annotations
 
-from gi.repository import Gtk
+from gi.repository import GObject, Gtk
 
 from ..core.util import format_hz, format_time
 from .ruler import TimeRuler
@@ -38,11 +38,18 @@ class EditorView(Gtk.Box):
 
     __gtype_name__ = "FflewddurEditorView"
 
+    __gsignals__ = {
+        # A MIDI overlay was loaded, hidden, shown or closed.
+        "overlay-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
+    }
+
     def __init__(self, document, playback):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.document = document
         self.playback = playback
         self.view = ViewState(document)
+        self.overlay = None
+        self.overlay_visible = True
 
         self.ruler = TimeRuler(document, self.view)
         self.waveform = WaveformView(document, self.view, playback)
@@ -164,6 +171,25 @@ class EditorView(Gtk.Box):
         # A hidden widget cannot take focus, and the waveform usually is one.
         canvas = self.waveform if self.waveform_visible else self.spectrogram
         canvas.grab_focus()
+
+    # ------------------------------------------------------------------
+    # MIDI overlay
+    # ------------------------------------------------------------------
+
+    def set_overlay(self, overlay) -> None:
+        """Show `overlay` over the spectrogram, or None to close it."""
+        self.overlay = overlay
+        self.overlay_visible = overlay is not None
+        self._apply_overlay()
+
+    def set_overlay_visible(self, visible: bool) -> None:
+        self.overlay_visible = bool(visible)
+        self._apply_overlay()
+
+    def _apply_overlay(self) -> None:
+        showing = self.overlay if self.overlay_visible else None
+        self.spectrogram.set_overlay(showing)
+        self.emit("overlay-changed")
 
     # ------------------------------------------------------------------
     # Waveform

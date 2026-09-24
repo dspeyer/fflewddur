@@ -44,6 +44,33 @@ def choose_open_paths(parent: Gtk.Window) -> list[Path]:
         chooser.destroy()
 
 
+def choose_midi_path(parent: Gtk.Window) -> Path | None:
+    """Ask for a MIDI file to overlay on the spectrogram."""
+    chooser = Gtk.FileChooserDialog(
+        title="Open MIDI Overlay",
+        transient_for=parent,
+        action=Gtk.FileChooserAction.OPEN,
+    )
+    chooser.add_buttons(
+        "_Cancel", Gtk.ResponseType.CANCEL, "_Open", Gtk.ResponseType.ACCEPT
+    )
+    midi = Gtk.FileFilter()
+    midi.set_name("MIDI files")
+    for pattern in ("*.mid", "*.MID", "*.midi", "*.MIDI", "*.smf"):
+        midi.add_pattern(pattern)
+    chooser.add_filter(midi)
+    every = Gtk.FileFilter()
+    every.set_name("All files")
+    every.add_pattern("*")
+    chooser.add_filter(every)
+    try:
+        if chooser.run() == Gtk.ResponseType.ACCEPT:
+            return Path(chooser.get_filename())
+        return None
+    finally:
+        chooser.destroy()
+
+
 def choose_save_path(parent: Gtk.Window, document) -> Path | None:
     """Ask where to write `document`."""
     chooser = Gtk.FileChooserDialog(

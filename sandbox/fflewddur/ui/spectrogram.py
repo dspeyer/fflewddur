@@ -19,7 +19,7 @@ import cairo
 import numpy as np
 from gi.repository import GLib
 
-from ..core.util import format_hz, white_keys_between
+from ..core.util import A4_HZ, A4_MIDI, format_hz, white_keys_between
 from ..dsp.spectrogram import FOI_MIN_OCTAVES, SpectrogramAnalyzer, SpectrogramCache
 from .canvas import TimelineCanvas
 from .colormap import intensity_to_cairo_rgb24
@@ -39,6 +39,10 @@ _GRIP_HEIGHT = 9
 #: below which their names would collide and are left off.
 _NOTE_TICK_PX = 5
 _NOTE_LABEL_PX = 7
+
+#: Half of a quarter tone: an overlaid note reaches this far either side of
+#: its own pitch, so the bar is a quarter tone thick.
+_QUARTER_TONE = 2.0 ** (1.0 / 48.0)
 
 _CHANNEL_NAMES = {1: ("M",), 2: ("L", "R"), 4: ("FL", "FR", "RL", "RR")}
 
@@ -62,6 +66,7 @@ class SpectrogramView(TimelineCanvas):
         self._buffers: list[np.ndarray] = []  # cairo draws straight from these
         self._foi_drag: int | None = None  # 0 = lower handle, 1 = upper
         self._foi = self.analyzer.foi
+        self._overlay = None
         super().__init__(document, view_state, playback)
 
         document.connect("data-changed", lambda *_: self.invalidate_analysis())
@@ -78,6 +83,39 @@ class SpectrogramView(TimelineCanvas):
             return -1.0
         row = (top + height - y) * self.analyzer.n_rows / height
         return self.analyzer.frequency_of_row(row)
+
+    # ------------------------------------------------------------------
+    # MIDI overlay
+    # ------------------------------------------------------------------
+
+    def set_overlay(self, overlay) -> None:
+        """Notes to draw over the analysis, or None for nothing."""
+        self._overlay = overlay
+        self.queue_draw()
+
+    def _draw_overlay(self, cr, top: float, height: float, width: int) -> None:
+        """Each note as a bar: its span in time, a quarter tone in pitch."""
+        if self._overlay is None or not len(self._overlay):
+            return
+        rate = self.document.samplerate
+        notes = self._overlay.between(self.view.start / rate, self.view.end / rate)
+        if not len(notes):
+            return
+
+        set_source(cr, PALETTE.midi_note)
+        for start, end, number in notes:
+            frequency = A4_HZ * 2.0 ** ((number - A4_MIDI) / 12.0)
+            x0 = self.view.frame_to_x(start * rate)
+            x1 = self.view.frame_to_x(end * rate)
+            # A quarter tone thick: an eighth either side of the pitch.
+            y0 = self._y_of(frequency * _QUARTER_TONE, top, height)
+            y1 = self._y_of(frequency / _QUARTER_TONE, top, height)
+            if y1 < top or y0 > top + height:
+                continue
+            cr.rectangle(
+                x0, max(y0, top), max(x1 - x0, 1.0), max(y1 - y0, 1.0)
+            )
+        cr.fill()
 
     # ------------------------------------------------------------------
     # Band of interest
@@ -308,6 +346,7 @@ class SpectrogramView(TimelineCanvas):
         elif self._building:
             self._draw_progress(cr, top, height, width)
 
+        self._draw_overlay(cr, top, height, width)
         self._draw_frequency_grid(cr, top, height, width)
         self._draw_note_names(cr, top, height, width)
         self._draw_foi_handles(cr, top, height, width)

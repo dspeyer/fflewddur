@@ -18,6 +18,7 @@ ACCELERATORS = {
     "win.save": ["<Control>s"],
     "win.save-as": ["<Control><Shift>s"],
     "win.close-tab": ["<Control>w"],
+    "win.open-midi": ["<Control>m"],
     "win.undo": ["<Control>z"],
     "win.redo": ["<Control><Shift>z", "<Control>y"],
     "win.cut": ["<Control>x"],
@@ -45,6 +46,7 @@ TOOLBAR_ITEMS = (
     ("document-new", "New", "app.new"),
     ("document-open", "Open", "app.open"),
     ("document-save", "Save", "win.save"),
+    ("audio-x-generic", "Open MIDI Overlay", "win.open-midi"),
     None,
     ("edit-undo", "Undo", "win.undo"),
     ("edit-redo", "Redo", "win.redo"),
@@ -77,7 +79,12 @@ def build_menubar() -> Gio.Menu:
 
     file_menu = Gio.Menu()
     file_menu.append_section(
-        None, _section(("_New", "app.new"), ("_Open…", "app.open"))
+        None,
+        _section(
+            ("_New", "app.new"),
+            ("_Open…", "app.open"),
+            ("Open _MIDI Overlay…", "win.open-midi"),
+        ),
     )
     file_menu.append_section(
         None, _section(("_Save", "win.save"), ("Save _As…", "win.save-as"))

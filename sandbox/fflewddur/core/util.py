@@ -24,9 +24,11 @@ def format_time(frames: int, samplerate: int, precision: int = 3) -> str:
 
 
 def format_hz(frequency: float) -> str:
-    """Format a frequency for a label: 440 Hz, 1.5 kHz."""
+    """Format a frequency for a label: 440 Hz, 1.5 kHz, 3.36 kHz."""
     if frequency >= 1000:
-        return f"{frequency / 1000:g} kHz"
+        # Three significant figures: a dragged handle lands on values like
+        # 3363.59, and the label has a few pixels to live in.
+        return f"{float(f'{frequency / 1000:.3g}'):g} kHz"
     return f"{round(frequency):g} Hz"
 
 

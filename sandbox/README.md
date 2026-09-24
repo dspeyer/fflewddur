@@ -35,6 +35,10 @@ analysing sooner.
   let go and the file is re-analysed against the new axis.
 - Inside the band the axis is labelled by ear: the naturals, C3 to B5 and so
   on, with a line across the image at every C. Outside it stays in kHz.
+- MIDI overlay (File ▸ Open MIDI Overlay…, Ctrl+M, or the button beside Save) —
+  the notes of a MIDI file drawn over the analysis as translucent bars, each a
+  quarter tone thick, so they magnify with the band of interest. The status bar
+  names the file and offers show/hide and close.
 - Waveform (View ▸ Show Waveform, Ctrl+Shift+W, off by default) — a strip above
   the spectrogram on a drag-to-resize split: one lane per channel, min/max
   envelope, per-sample view when you zoom past 1:1, clipping markers. Both
@@ -61,6 +65,7 @@ fflewddur/
     undo.py         ReplaceRegion, the one primitive every edit is built from
     peaks.py        multi-resolution min/max pyramid for drawing
     audio_io.py     libsndfile load/save
+    midi.py         Standard MIDI files, reduced to notes on a timeline
     playback.py     engine interface + sounddevice and silent backends
     clipboard.py    the audio clipboard
   dsp/
@@ -142,8 +147,13 @@ powers of two rather than the allocation growing.
 ```sh
 python3 tests/test_core.py          # document, undo, peaks, file I/O
 python3 tests/test_spectrogram.py   # decimation pyramid and analysis
+python3 tests/test_midi.py          # the MIDI reader
 # or: pytest tests/
 ```
+
+`test_midi.py` builds its files byte by byte, and cross-checks the reader
+against `mido` when `mido` happens to be installed — it is not a dependency,
+and the check quietly skips when it is absent.
 
 Core logic is testable without a display. The GTK layer was exercised headlessly
 through `broadwayd` by driving the actions and rendering the window to PNG,

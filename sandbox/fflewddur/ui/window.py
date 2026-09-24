@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import numpy as np
 from gi.repository import Gio, GLib, Gtk
 
 from .. import APP_NAME
 from ..core import audio_io
 from ..core.document import AudioDocument
+from ..core.midi import MidiError, read_midi
 from ..dsp import EFFECTS_BY_ID
 from . import dialogs, menus
 from .editor_view import EditorView
@@ -35,6 +38,7 @@ class MainWindow(Gtk.ApplicationWindow):
         # new tab opens the way the last one looked.  The spectrogram is not
         # optional: it is what the editor shows.
         self._waveform_visible = False
+        self._midi_updating = False
 
         self._build_ui()
         self._create_actions()
@@ -110,7 +114,85 @@ class MainWindow(Gtk.ApplicationWindow):
             label.get_style_context().add_class("dim-label")
         bar.pack_start(self.status_label, True, True, 0)
         bar.pack_end(self.backend_label, False, False, 0)
+        bar.pack_end(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
+        bar.pack_end(self._build_midi_status(), False, False, 0)
         return bar
+
+    def _build_midi_status(self) -> Gtk.Widget:
+        """Which overlay is loaded, and the two things you can do to it."""
+        self.midi_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.midi_label = Gtk.Label(xalign=1.0)
+        self.midi_label.set_ellipsize(3)  # Pango.EllipsizeMode.END
+        self.midi_label.set_max_width_chars(22)
+        self.midi_label.get_style_context().add_class("dim-label")
+
+        self.midi_toggle = Gtk.ToggleButton(
+            relief=Gtk.ReliefStyle.NONE, focus_on_click=False
+        )
+        # An open eye means the notes are on screen; the tooltip says what
+        # clicking will do, since the icon is saying what is true now.
+        self.midi_eye = Gtk.Image.new_from_icon_name(
+            "view-reveal-symbolic", Gtk.IconSize.MENU
+        )
+        self.midi_toggle.add(self.midi_eye)
+        self.midi_toggle.connect("toggled", self._on_midi_toggled)
+
+        close = Gtk.Button(relief=Gtk.ReliefStyle.NONE, focus_on_click=False)
+        close.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
+        close.set_tooltip_text("Close the overlay")
+        close.connect("clicked", lambda *_: self._with_editor(EditorView.set_overlay, None))
+
+        self.midi_box.pack_start(self.midi_label, False, False, 0)
+        self.midi_box.pack_start(self.midi_toggle, False, False, 0)
+        self.midi_box.pack_start(close, False, False, 0)
+        # Nothing to show until a file is loaded.
+        self.midi_box.set_no_show_all(True)
+        return self.midi_box
+
+    def _refresh_midi_status(self) -> None:
+        editor = self.current_editor
+        overlay = editor.overlay if editor is not None else None
+        if overlay is None:
+            self.midi_box.hide()
+            return
+        # no_show_all keeps the window's show_all away from this box, but it
+        # also blocks show_all *on* the box, so the children are shown one by
+        # one and the box itself with a plain show(), which ignores the flag.
+        for child in self.midi_box.get_children():
+            child.show_all()
+        self.midi_box.show()
+        self.midi_label.set_text(overlay.name)
+        self.midi_label.set_tooltip_text(
+            f"{overlay.path} — {len(overlay)} notes" if overlay.path else overlay.name
+        )
+        # The handler would bounce straight back into the editor.
+        with self._midi_toggle_held():
+            self.midi_toggle.set_active(editor.overlay_visible)
+            self._show_midi_eye(editor.overlay_visible)
+
+    @contextmanager
+    def _midi_toggle_held(self):
+        self._midi_updating = True
+        try:
+            yield
+        finally:
+            self._midi_updating = False
+
+    def _show_midi_eye(self, showing: bool) -> None:
+        self.midi_eye.set_from_icon_name(
+            "view-reveal-symbolic" if showing else "view-conceal-symbolic",
+            Gtk.IconSize.MENU,
+        )
+        self.midi_toggle.set_tooltip_text(
+            "Hide the overlaid notes" if showing else "Show the overlaid notes"
+        )
+
+    def _on_midi_toggled(self, button) -> None:
+        if self._midi_updating:
+            return
+        showing = button.get_active()
+        self._show_midi_eye(showing)
+        self._with_editor(EditorView.set_overlay_visible, showing)
 
     def do_show(self):
         Gtk.ApplicationWindow.do_show(self)
@@ -132,6 +214,7 @@ class MainWindow(Gtk.ApplicationWindow):
             "paste": self._on_paste,
             "delete": self._on_delete,
             "trim": self._on_trim,
+            "open-midi": self._on_open_midi,
             "insert-silence": self._on_insert_silence,
             "select-all": self._on_select_all,
             "select-none": self._on_select_none,
@@ -192,6 +275,7 @@ class MainWindow(Gtk.ApplicationWindow):
             "zoom-selection": has_selection,
             "effect": has_audio,
             "show-waveform": has_doc,
+            "open-midi": has_doc,
         }
         for name, is_enabled in enabled.items():
             action = self.lookup_action(name)
@@ -199,6 +283,7 @@ class MainWindow(Gtk.ApplicationWindow):
                 action.set_enabled(bool(is_enabled))
 
         self.set_title(f"{doc.title} — {APP_NAME}" if doc else APP_NAME)
+        self._refresh_midi_status()
 
     # ------------------------------------------------------------------
     # Tabs
@@ -217,10 +302,10 @@ class MainWindow(Gtk.ApplicationWindow):
             self.notebook.get_nth_page(i) for i in range(self.notebook.get_n_pages())
         ]
 
-    def _with_editor(self, method) -> None:
+    def _with_editor(self, method, *args) -> None:
         editor = self.current_editor
         if editor is not None:
-            method(editor)
+            method(editor, *args)
 
     def add_document(self, document: AudioDocument) -> EditorView:
         """Open `document` in a new tab and focus it."""
@@ -232,6 +317,7 @@ class MainWindow(Gtk.ApplicationWindow):
         editor.set_waveform_visible(self._waveform_visible)
         self._update_placeholder()
 
+        editor.connect("overlay-changed", self._on_overlay_changed)
         document.connect("state-changed", lambda *_: self._on_document_state(editor))
         document.connect("selection-changed", lambda *_: self._update_actions())
         document.connect("data-changed", lambda *_: self._update_actions())
@@ -447,6 +533,32 @@ class MainWindow(Gtk.ApplicationWindow):
         start, end = document.selection_or_all()
         document.apply_to_region(start, end, effect.fn, effect.label)
         self.set_status(f"Applied {effect.label}")
+
+    # ------------------------------------------------------------------
+    # MIDI overlay
+    # ------------------------------------------------------------------
+
+    def _on_open_midi(self, *_args) -> None:
+        editor = self.current_editor
+        if editor is None:
+            return
+        path = dialogs.choose_midi_path(self)
+        if path is None:
+            return
+        try:
+            overlay = read_midi(path)
+        except (MidiError, OSError) as exc:
+            dialogs.show_error(self, "Could not open MIDI file", str(exc))
+            return
+        editor.set_overlay(overlay)
+        if not len(overlay):
+            self.set_status(f"{overlay.name} holds no notes")
+        else:
+            self.set_status(f"Overlaid {len(overlay)} notes from {overlay.name}")
+
+    def _on_overlay_changed(self, editor) -> None:
+        if editor is self.current_editor:
+            self._refresh_midi_status()
 
     # ------------------------------------------------------------------
     # View
