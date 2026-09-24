@@ -1,0 +1,204 @@
+"""Core model tests.  Run with `pytest`, or directly: `python3 tests/test_core.py`."""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fflewddur.core.document import AudioDocument
+from fflewddur.core.peaks import PeakPyramid
+from fflewddur.dsp import effects
+
+
+def make_doc(frames=100_000, channels=2, samplerate=44100):
+    t = np.arange(frames, dtype=np.float32) / samplerate
+    tone = np.sin(2 * np.pi * 440 * t).astype(np.float32)
+    samples = np.stack([tone * 0.8, tone * 0.4], axis=1)[:, :channels]
+    return AudioDocument(samples, samplerate, name="test")
+
+
+# ----------------------------------------------------------------- peaks
+
+
+def test_pyramid_matches_bruteforce():
+    doc = make_doc()
+    pyramid = doc.peaks
+    columns = 97
+    mins, maxs = pyramid.envelope(doc.samples, 0, doc.n_frames, columns)
+    assert mins.shape == (columns, doc.n_channels)
+    # The pyramid reads coarser blocks than the exact column boundaries, so it
+    # may overstate a column's extent -- but never understate it, and never
+    # exceed the extent of the whole buffer.
+    assert mins.min() >= doc.samples.min() - 1e-6
+    assert maxs.max() <= doc.samples.max() + 1e-6
+    exact_min = doc.samples.min(axis=0)
+    exact_max = doc.samples.max(axis=0)
+    assert np.all(mins.min(axis=0) <= exact_min + 1e-3)
+    assert np.all(maxs.max(axis=0) >= exact_max - 1e-3)
+
+
+def test_pyramid_exact_when_zoomed_in():
+    doc = make_doc(frames=5000)
+    # 200 frames across 200 columns -> one frame per column, read from raw.
+    mins, maxs = doc.peaks.envelope(doc.samples, 1000, 1200, 200)
+    assert np.allclose(mins, doc.samples[1000:1200], atol=1e-6)
+    assert np.allclose(maxs, doc.samples[1000:1200], atol=1e-6)
+
+
+def test_pyramid_edge_cases():
+    empty = np.zeros((0, 2), np.float32)
+    pyramid = PeakPyramid(empty)
+    mins, maxs = pyramid.envelope(empty, 0, 0, 10)
+    assert mins.shape == (10, 2)
+
+    tiny = np.ones((3, 1), np.float32)
+    pyramid = PeakPyramid(tiny)
+    mins, maxs = pyramid.envelope(tiny, 0, 3, 50)  # more columns than frames
+    assert mins.shape == (50, 1)
+    assert np.all(maxs == 1.0)
+
+
+# -------------------------------------------------------------- editing
+
+
+def test_replace_region_and_undo():
+    doc = make_doc(frames=1000)
+    original = doc.samples.copy()
+    doc.replace_region(100, 200, np.zeros((0, 2), np.float32), "Delete")
+    assert doc.n_frames == 900
+    assert np.array_equal(doc.samples[:100], original[:100])
+    assert np.array_equal(doc.samples[100:], original[200:])
+
+    assert doc.undo()
+    assert doc.n_frames == 1000
+    assert np.array_equal(doc.samples, original)
+
+    assert doc.redo()
+    assert doc.n_frames == 900
+    assert not doc.redo()
+
+
+def test_insert_and_channel_matching():
+    doc = make_doc(frames=1000, channels=2)
+    mono = np.ones((50, 1), np.float32)
+    doc.replace_region(500, 500, mono, "Paste")
+    assert doc.n_frames == 1050
+    assert np.all(doc.samples[500:550] == 1.0)  # fanned out to both channels
+    doc.undo()
+    assert doc.n_frames == 1000
+
+
+def test_dirty_tracking(tmp_path=None):
+    doc = make_doc(frames=1000)
+    assert not doc.is_dirty
+    doc.apply_to_region(0, 500, effects.silence, "Silence")
+    assert doc.is_dirty
+    doc.undo()
+    assert not doc.is_dirty, "undoing back to the save point should be clean"
+
+
+def test_selection_clamped_by_edits():
+    doc = make_doc(frames=1000)
+    doc.set_selection(900, 1000)
+    doc.replace_region(0, 950, np.zeros((0, 2), np.float32), "Delete")
+    assert doc.n_frames == 50
+    start, end = doc.selection_or_all()
+    assert 0 <= start <= end <= doc.n_frames
+
+
+def test_effect_leaves_selection_alone():
+    doc = make_doc(frames=1000)
+    # No selection: applying to the whole file must not select the whole file.
+    doc.apply_to_region(0, doc.n_frames, effects.reverse, "Reverse")
+    assert not doc.has_selection
+
+    # With a selection: it survives the edit, and survives undo.
+    doc.set_selection(100, 200)
+    doc.cursor = 150
+    doc.apply_to_region(100, 200, effects.reverse, "Reverse")
+    assert doc.selection == (100, 200)
+    assert doc.cursor == 150
+    doc.undo()
+    assert doc.selection == (100, 200)
+
+
+def test_delete_clears_selection_and_parks_cursor():
+    doc = make_doc(frames=1000)
+    doc.set_selection(300, 400)
+    doc.replace_region(300, 400, np.zeros((0, 2), np.float32), "Delete")
+    assert not doc.has_selection
+    assert doc.cursor == 300
+    doc.undo()
+    assert doc.selection == (300, 400)
+
+
+def test_paste_selects_what_it_inserted():
+    doc = make_doc(frames=1000)
+    doc.set_selection(0, 50)
+    chunk = np.ones((80, 2), np.float32)
+    doc.replace_region(500, 500, chunk, "Paste", select_result=True)
+    assert doc.selection == (500, 580)
+    assert doc.cursor == 580
+    doc.undo()
+    assert doc.selection == (0, 50)
+
+
+def test_peaks_rebuilt_after_edit():
+    doc = make_doc(frames=100_000)
+    before = doc.peaks
+    doc.apply_to_region(0, doc.n_frames, effects.silence, "Silence")
+    assert doc.peaks is not before
+    _, maxs = doc.peaks.envelope(doc.samples, 0, doc.n_frames, 50)
+    assert np.all(maxs == 0.0)
+
+
+# --------------------------------------------------------------- effects
+
+
+def test_effects_are_shape_preserving():
+    doc = make_doc(frames=10_000)
+    for effect in effects.EFFECTS:
+        out = effect.fn(doc.samples.copy(), doc.samplerate)
+        assert out.shape == doc.samples.shape, effect.id
+        assert out.dtype == np.float32, effect.id
+
+
+def test_normalize_hits_target():
+    samples = (np.random.default_rng(0).random((1000, 2)).astype(np.float32) - 0.5) * 0.1
+    out = effects.normalize(samples, 44100)
+    assert abs(float(np.max(np.abs(out))) - 10 ** (-0.3 / 20)) < 1e-4
+
+
+# ------------------------------------------------------------------ I/O
+
+
+def test_save_and_load_roundtrip():
+    import tempfile
+
+    doc = make_doc(frames=5000)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "test.wav"
+        doc.save(path)
+        assert not doc.is_dirty
+        assert doc.path == path
+        reloaded = AudioDocument.load(path)
+        assert reloaded.n_frames == doc.n_frames
+        assert reloaded.samplerate == doc.samplerate
+        assert np.allclose(reloaded.samples, doc.samples, atol=1e-4)
+        assert reloaded.name == "test.wav"
+
+
+if __name__ == "__main__":
+    failures = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"  ok   {name}")
+            except Exception as exc:
+                failures += 1
+                print(f"  FAIL {name}: {type(exc).__name__}: {exc}")
+    print("all passed" if not failures else f"{failures} failure(s)")
+    sys.exit(1 if failures else 0)

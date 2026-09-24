@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fflewddur"
+version = "0.1.0"
+description = "A GTK audio editor"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "soundfile>=0.12"]
+
+# PyGObject is intentionally not listed: it wants system GTK development
+# packages and is far better installed through the distro.
+
+[project.optional-dependencies]
+audio = ["sounddevice>=0.4"]
+
+[project.scripts]
+fflewddur = "fflewddur.app:main"
+
+[tool.setuptools.packages.find]
+include = ["fflewddur*"]

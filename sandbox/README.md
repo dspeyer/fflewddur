@@ -1,0 +1,141 @@
+# Fflewddur
+
+A GTK audio editor in Python, with the audio work done in numpy.
+
+Named for Fflewddur Fflam, the bard of Prydain whose harp strings snapped
+whenever he stretched the truth — and for the FFT, which it now leans on: the
+spectrogram is what you get when you open a file, and the waveform is the
+optional second opinion.
+
+This is the framework, not the finished app: the shell, the document model, the
+two canvases and the edit/undo machinery are real and working; the effects are
+deliberate placeholders.
+
+## Running
+
+```sh
+pip install -r requirements.txt
+python3 -m fflewddur [files...]
+```
+
+`sounddevice` is optional. Without it (or without an audio device) the app runs
+on a silent playback backend — the playhead moves in real time, you just don't
+hear anything. The status bar says which backend is live. `scipy` is optional
+too: its FFT is several times faster than numpy's, so the spectrogram finishes
+analysing sooner.
+
+## What works
+
+- Single window: menu bar, toolbar, one tab per open file, status bar.
+- Spectrogram — the main view, always on. Log frequency at 48 rows per octave,
+  one lane per channel, scrolling vertically rather than squashing the scale.
+- Waveform (View ▸ Show Waveform, Ctrl+Shift+W, off by default) — a strip above
+  the spectrogram on a drag-to-resize split: one lane per channel, min/max
+  envelope, per-sample view when you zoom past 1:1, clipping markers. Both
+  canvases share one time axis, one selection and one playhead.
+- Mouse: drag to select, drag a selection edge to adjust it, shift-click to
+  extend, wheel to scroll, ctrl-wheel to zoom at the pointer, auto-scroll when
+  you drag past the edge.
+- Transport: rewind / play / pause / stop on the toolbar; space plays and
+  stops, `p` pauses, Home and End jump to either end. Pause leaves the cursor
+  under the playhead, so play carries on from there; stop leaves the cursor
+  alone, so play repeats what you just heard.
+- Editing: cut / copy / paste / delete / trim / insert silence, all undoable.
+- Effects menu: gain, normalize, fades, reverse, invert, DC removal, silence.
+- Open and save anything libsndfile handles; dirty-state tracking and
+  save-before-close prompts.
+
+## Layout
+
+```
+fflewddur/
+  app.py            Gtk.Application: window, playback engine, clipboard
+  core/             no GTK below this line, except GObject signals
+    document.py     AudioDocument — buffer, selection, cursor, undo stack
+    undo.py         ReplaceRegion, the one primitive every edit is built from
+    peaks.py        multi-resolution min/max pyramid for drawing
+    audio_io.py     libsndfile load/save
+    playback.py     engine interface + sounddevice and silent backends
+    clipboard.py    the audio clipboard
+  dsp/
+    effects.py      effects + the registry the Effects menu is built from
+    spectrogram.py  decimation pyramid + constant-Q analysis, pure numpy
+  ui/
+    window.py       menu bar, toolbar, notebook, actions, status bar
+    editor_view.py  one tab: ruler + canvases + scrollbar + info strip
+    canvas.py       TimelineCanvas — the time axis both canvases share
+    spectrogram.py  log-frequency lanes, always shown
+    waveform.py     amplitude lanes, optional
+    colormap.py     intensity -> pixels
+    ruler.py        time ruler
+    viewstate.py    shared zoom/scroll mapping between frames and pixels
+    menus.py        menu model, toolbar layout, accelerators
+    theme.py        every colour literal
+```
+
+Two ideas hold the rest together:
+
+**Every edit is a `ReplaceRegion`.** Swap frames `[start, end)` for a new array,
+remember what was there. Cut, paste, delete, trim, insert and every in-place
+effect are special cases, so undo/redo works for a feature the moment you add
+it. Effects are pure `(samples, samplerate) -> samples` functions and never
+touch the document.
+
+**Drawing reads the peak pyramid, not the buffer.** `peaks.py` keeps min/max
+decimations at 256× steps, so a redraw costs about one pixel column of work per
+pixel column drawn regardless of file length.
+
+**Both canvases are one `TimelineCanvas`.** Selection dragging, zoom, scroll,
+the cursor and the playhead live in `ui/canvas.py`; a view supplies
+`natural_lane_height` and `draw_lane` and gets all of it. The spectrogram is
+the same idea as the peak pyramid applied to frequency: `dsp/spectrogram.py`
+decimates the rate by two repeatedly so one 1024-point FFT resolves every row
+at 48 rows per octave, instead of one huge FFT that is wrong at both ends.
+
+**No FFT runs to scroll.** `SpectrogramCache` analyses the whole document once
+— when a tab is first looked at, and again after each edit — at the finest time
+resolution the display can use, storing intensity as one byte per row per
+column. Scrolling and zooming reduce that array; only the audio changing
+rebuilds it. Analysing takes seconds on a long file, so it runs on a worker
+thread and the lane shows its progress. The cost is memory: about 33 MB for
+five minutes of stereo, and past `MAX_CACHE_BYTES` the time grid coarsens by
+powers of two rather than the allocation growing.
+
+## Adding things
+
+- **An effect**: write the function in `dsp/effects.py` and add an `Effect(...)`
+  to `EFFECTS`. The menu item, the action and undo all follow.
+- **A menu item or toolbar button**: add the action in `window.py`
+  (`_create_actions`) and reference its name in `ui/menus.py`. Menu and toolbar
+  share the action, so enabled state stays in sync in one place —
+  `_update_actions`.
+
+## Known placeholders
+
+- Effects have fixed parameters and no dialog or preview (`Effect.has_settings`
+  is the hook for that).
+- Paste between different sample rates doesn't resample; it warns instead.
+- Peaks rebuild in full after an edit — O(n), noticeable on very long files.
+  The spectrogram cache is rebuilt in full too: a one-sample change re-analyses
+  the document (about 5 s for five minutes of stereo, on a worker thread).
+  Neither is incremental, and the spectrogram's ought to be.
+- The spectrogram is display-only: no spectral selection, no spectral editing,
+  and no control over the dB floor or the colour map.
+- No multi-track, no channel-selective editing.
+
+## Tests
+
+```sh
+python3 tests/test_core.py          # document, undo, peaks, file I/O
+python3 tests/test_spectrogram.py   # decimation pyramid and analysis
+# or: pytest tests/
+```
+
+Core logic is testable without a display. The GTK layer was exercised headlessly
+through `broadwayd` by driving the actions and rendering the window to PNG,
+which is worth repeating for UI changes:
+
+```sh
+broadwayd :5 &
+GDK_BACKEND=broadway BROADWAY_DISPLAY=:5 python3 -m fflewddur file.wav
+```

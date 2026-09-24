@@ -1,0 +1,11 @@
+# GTK 3 bindings come from the system, not pip:
+#   Debian/Ubuntu: apt install python3-gi gir1.2-gtk-3.0 python3-cairo
+#   Fedora:        dnf install python3-gobject gtk3
+numpy>=1.24
+soundfile>=0.12
+
+# Optional: real audio output.  Without it playback runs silently.
+sounddevice>=0.4
+
+# Optional: a faster FFT, so the spectrogram finishes analysing sooner.
+scipy>=1.10

@@ -1,0 +1,55 @@
+"""Colours for the custom-drawn widgets.
+
+The waveform canvas deliberately does not follow the GTK theme: editors want a
+dark, low-contrast field so the signal is the brightest thing on screen.  Keep
+every literal colour in here so it stays swappable.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+Color = tuple[float, float, float, float]
+
+
+def rgba(hex_string: str, alpha: float = 1.0) -> Color:
+    value = hex_string.lstrip("#")
+    r, g, b = (int(value[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
+    return (r, g, b, alpha)
+
+
+@dataclass(frozen=True)
+class Palette:
+    canvas: Color = rgba("#161a20")
+    lane: Color = rgba("#1b2028")
+    lane_alt: Color = rgba("#181d24")
+    lane_border: Color = rgba("#0e1116")
+
+    wave: Color = rgba("#4aa3df")
+    wave_selected: Color = rgba("#8fd2ff")
+    wave_clipped: Color = rgba("#ff6b6b")
+    center_line: Color = rgba("#2c3742")
+
+    selection: Color = rgba("#4aa3df", 0.18)
+    selection_edge: Color = rgba("#8fd2ff", 0.9)
+
+    cursor: Color = rgba("#ffc857")
+    playhead: Color = rgba("#ff5c5c")
+
+    ruler_bg: Color = rgba("#12161b")
+    ruler_text: Color = rgba("#8b98a6")
+    ruler_tick: Color = rgba("#3a4552")
+    ruler_tick_minor: Color = rgba("#262f39")
+
+    label: Color = rgba("#6e7d8c")
+    grid: Color = rgba("#222a33")
+    #: Frequency gridlines sit on top of the spectrogram, so they have to be
+    #: visible over black without hiding quiet detail.
+    grid_line: Color = rgba("#ffffff", 0.16)
+
+
+PALETTE = Palette()
+
+
+def set_source(cr, color: Color) -> None:
+    cr.set_source_rgba(*color)
