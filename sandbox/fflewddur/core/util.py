@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 
@@ -26,6 +28,36 @@ def format_hz(frequency: float) -> str:
     if frequency >= 1000:
         return f"{frequency / 1000:g} kHz"
     return f"{round(frequency):g} Hz"
+
+
+#: Equal temperament, A4 = 440 Hz = MIDI 69.  C4 (middle C) is MIDI 60, which
+#: is the octave numbering the labels use.
+A4_HZ = 440.0
+A4_MIDI = 69
+
+#: Semitone within the octave -> name, for the seven naturals only.
+WHITE_KEYS = {0: "C", 2: "D", 4: "E", 5: "F", 7: "G", 9: "A", 11: "B"}
+
+
+def note_name(midi: int) -> str:
+    """"A4" for MIDI 69.  Only meaningful for a white key."""
+    return f"{WHITE_KEYS[midi % 12]}{midi // 12 - 1}"
+
+
+def white_keys_between(low: float, high: float) -> list[tuple[float, str]]:
+    """(frequency, name) for every natural note in [low, high], ascending."""
+    if low <= 0 or high < low:
+        return []
+    first = int(math.floor(12 * math.log2(low / A4_HZ))) + A4_MIDI
+    last = int(math.ceil(12 * math.log2(high / A4_HZ))) + A4_MIDI
+    notes = []
+    for midi in range(max(first, 0), last + 1):
+        if midi % 12 not in WHITE_KEYS:
+            continue
+        frequency = A4_HZ * 2.0 ** ((midi - A4_MIDI) / 12.0)
+        if low <= frequency <= high:
+            notes.append((frequency, note_name(midi)))
+    return notes
 
 
 def db_to_linear(db: float) -> float:

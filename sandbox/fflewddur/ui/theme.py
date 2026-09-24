@@ -24,6 +24,10 @@ class Palette:
     lane: Color = rgba("#1b2028")
     lane_alt: Color = rgba("#181d24")
     lane_border: Color = rgba("#0e1116")
+    #: The strip between two channels' lanes.  Both a spectrogram's silence
+    #: and a waveform's background are near-black, so the divider has to be
+    #: lighter than either or the lanes read as one.
+    lane_gutter: Color = rgba("#2b3540")
 
     wave: Color = rgba("#4aa3df")
     wave_selected: Color = rgba("#8fd2ff")
@@ -42,6 +46,17 @@ class Palette:
     ruler_tick_minor: Color = rgba("#262f39")
 
     label: Color = rgba("#6e7d8c")
+
+    #: Note names on the frequency axis, inside the band of interest.
+    note_text: Color = rgba("#b9c6d4")
+    note_tick: Color = rgba("#b9c6d4", 0.5)
+
+    #: The band-of-interest handles, which sit over the spectrogram and have
+    #: to stay findable against both black and a full-scale signal.
+    foi_line: Color = rgba("#ffc857", 0.55)
+    foi_line_active: Color = rgba("#ffc857", 0.95)
+    foi_grip: Color = rgba("#ffc857", 0.9)
+    foi_grip_text: Color = rgba("#161a20")
     grid: Color = rgba("#222a33")
     #: Frequency gridlines sit on top of the spectrogram, so they have to be
     #: visible over black without hiding quiet detail.

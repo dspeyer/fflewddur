@@ -27,8 +27,14 @@ analysing sooner.
 ## What works
 
 - Single window: menu bar, toolbar, one tab per open file, status bar.
-- Spectrogram — the main view, always on. Log frequency at 48 rows per octave,
-  one lane per channel, scrolling vertically rather than squashing the scale.
+- Spectrogram — the main view, always on. Log frequency, one lane per channel,
+  scrolling vertically rather than squashing the scale.
+- Band of interest — two handles on the frequency axis (125 Hz and 1 kHz to
+  begin with). Between them the axis runs at twice the base density, 96 rows
+  per octave; outside, at half, 24. Drag a handle and only the handle moves;
+  let go and the file is re-analysed against the new axis.
+- Inside the band the axis is labelled by ear: the naturals, C3 to B5 and so
+  on, with a line across the image at every C. Outside it stays in kHz.
 - Waveform (View ▸ Show Waveform, Ctrl+Shift+W, off by default) — a strip above
   the spectrogram on a drag-to-resize split: one lane per channel, min/max
   envelope, per-sample view when you zoom past 1:1, clipping markers. Both
@@ -89,8 +95,16 @@ pixel column drawn regardless of file length.
 the cursor and the playhead live in `ui/canvas.py`; a view supplies
 `natural_lane_height` and `draw_lane` and gets all of it. The spectrogram is
 the same idea as the peak pyramid applied to frequency: `dsp/spectrogram.py`
-decimates the rate by two repeatedly so one 1024-point FFT resolves every row
-at 48 rows per octave, instead of one huge FFT that is wrong at both ends.
+decimates the rate by two repeatedly so one 1024-point FFT resolves every row,
+instead of one huge FFT that is wrong at both ends.
+
+**The frequency axis is a `FrequencyScale`, not a constant.** Rows per octave
+change at the edges of the band of interest, so the mapping is piecewise
+linear in log frequency — invertible in closed form, and the only place that
+knows the axis is not uniform. Everything downstream works from `row_freqs`
+and `row_edges`. Moving the band costs a re-analysis but no extra FFTs: the
+STFT per pyramid level is unchanged and only the reduction into rows differs,
+so the dense band is paid for out of the thinner rows elsewhere.
 
 **No FFT runs to scroll.** `SpectrogramCache` analyses the whole document once
 — when a tab is first looked at, and again after each edit — at the finest time

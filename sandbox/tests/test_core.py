@@ -174,6 +174,39 @@ def test_normalize_hits_target():
 # ------------------------------------------------------------------ I/O
 
 
+def test_white_keys_are_named_and_tuned():
+    from fflewddur.core.util import note_name, white_keys_between
+
+    assert note_name(69) == "A4"
+    assert note_name(60) == "C4"  # middle C
+    assert note_name(21) == "A0"  # bottom of a piano
+
+    notes = white_keys_between(250.0, 1000.0)
+    names = [name for _, name in notes]
+    assert names[:8] == ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5"]
+    assert "A#4" not in names and "Db4" not in names, "naturals only"
+
+    frequencies = dict((name, hz) for hz, name in notes)
+    assert abs(frequencies["A4"] - 440.0) < 1e-9
+    assert abs(frequencies["C4"] - 261.6255653) < 1e-6
+    # Ascending, and inside the range asked for.
+    hz = [f for f, _ in notes]
+    assert hz == sorted(hz)
+    assert all(250.0 <= f <= 1000.0 for f in hz)
+    # An octave holds exactly seven of them.
+    assert len(white_keys_between(261.62, 523.26)) == 8  # C4..C5 inclusive
+
+
+def test_white_keys_handle_empty_and_silly_ranges():
+    from fflewddur.core.util import white_keys_between
+
+    assert white_keys_between(440.0, 440.0) == [(440.0, "A4")]
+    assert white_keys_between(450.0, 460.0) == []  # no natural in there
+    assert white_keys_between(1000.0, 100.0) == []
+    assert white_keys_between(0.0, 100.0) == []
+    assert white_keys_between(-5.0, 100.0) == []
+
+
 def test_save_and_load_roundtrip():
     import tempfile
 

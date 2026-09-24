@@ -19,14 +19,26 @@ import cairo
 import numpy as np
 from gi.repository import GLib
 
-from ..core.util import format_hz
-from ..dsp.spectrogram import SpectrogramAnalyzer, SpectrogramCache
+from ..core.util import format_hz, white_keys_between
+from ..dsp.spectrogram import FOI_MIN_OCTAVES, SpectrogramAnalyzer, SpectrogramCache
 from .canvas import TimelineCanvas
 from .colormap import intensity_to_cairo_rgb24
 from .theme import PALETTE, set_source
 
 #: Gridline frequencies: octaves either side of 1 kHz.
 _GRID_OCTAVES = range(-6, 6)
+
+#: How close the pointer must come to an FOI line to grab it, in pixels.
+FOI_GRAB_PX = 6
+
+#: The grip drawn at the left end of each FOI line.
+_GRIP_WIDTH = 13
+_GRIP_HEIGHT = 9
+
+#: Note ticks on the frequency axis, and the pixels between two semitones
+#: below which their names would collide and are left off.
+_NOTE_TICK_PX = 5
+_NOTE_LABEL_PX = 7
 
 _CHANNEL_NAMES = {1: ("M",), 2: ("L", "R"), 4: ("FL", "FR", "RL", "RR")}
 
@@ -48,6 +60,8 @@ class SpectrogramView(TimelineCanvas):
         self._image_key = None
         self._surfaces: list[cairo.ImageSurface] = []
         self._buffers: list[np.ndarray] = []  # cairo draws straight from these
+        self._foi_drag: int | None = None  # 0 = lower handle, 1 = upper
+        self._foi = self.analyzer.foi
         super().__init__(document, view_state, playback)
 
         document.connect("data-changed", lambda *_: self.invalidate_analysis())
@@ -64,6 +78,72 @@ class SpectrogramView(TimelineCanvas):
             return -1.0
         row = (top + height - y) * self.analyzer.n_rows / height
         return self.analyzer.frequency_of_row(row)
+
+    # ------------------------------------------------------------------
+    # Band of interest
+    # ------------------------------------------------------------------
+
+    @property
+    def foi(self) -> tuple[float, float]:
+        """The band given the denser rows.  Reflects the drag in progress."""
+        return self._foi
+
+    def set_foi(self, low: float, high: float) -> None:
+        """Re-scale the frequency axis, and re-analyse to match."""
+        scale = self.analyzer.scale.with_foi(low, high)
+        current = self.analyzer.foi
+        # Compared in octaves, with slack: both sides have been through log2,
+        # and a rebuild costs seconds.
+        if all(
+            abs(np.log2(new / old)) < 1e-6 for new, old in zip(scale.foi, current)
+        ):
+            return
+        self.analyzer = SpectrogramAnalyzer(
+            self.document.samplerate,
+            self.analyzer.pixels_per_octave,
+            self.analyzer.f_min,
+            self.analyzer.fft_size,
+            self.analyzer.db_floor,
+            self.analyzer.db_ceiling,
+            scale.foi,
+        )
+        self._foi = self.analyzer.foi
+        # The axis changed length, so the lane is a different height.
+        self.update_height_request()
+        self.invalidate_analysis()
+
+    def _y_of(self, frequency: float, top: float, height: float) -> float:
+        rows = self.analyzer.n_rows
+        return top + height - self.analyzer.row_of_frequency(frequency) * height / rows
+
+    def _handle_at(self, y: float) -> int | None:
+        """Which handle `y` is grabbing, in whichever lane it falls in."""
+        top, height = self.lane_geometry(y)
+        if height <= 0:
+            return None
+        best, best_distance = None, FOI_GRAB_PX
+        for index, frequency in enumerate(self._foi):
+            distance = abs(self._y_of(frequency, top, height) - y)
+            if distance <= best_distance:
+                best, best_distance = index, distance
+        return best
+
+    def _drag_to(self, y: float) -> None:
+        """Move the dragged handle; the other one stays put."""
+        frequency = self.frequency_under(y)
+        if frequency <= 0:
+            return
+        low, high = self._foi
+        scale = self.analyzer.scale
+        gap = 2.0**FOI_MIN_OCTAVES
+        if self._foi_drag == 0:
+            low = min(max(frequency, scale.f_min), high / gap)
+        else:
+            high = max(min(frequency, scale.f_max), low * gap)
+        self._foi = (low, high)
+        # Only the handle moves: re-analysing mid-drag would cost seconds, so
+        # the image underneath stays as it is until the button comes up.
+        self.queue_draw()
 
     # ------------------------------------------------------------------
     # Analysis
@@ -174,6 +254,40 @@ class SpectrogramView(TimelineCanvas):
         )
 
     # ------------------------------------------------------------------
+    # Mouse: the handles come before the selection
+    # ------------------------------------------------------------------
+
+    def do_button_press_event(self, event):
+        if event.button == 1:
+            handle = self._handle_at(event.y)
+            if handle is not None:
+                self._foi_drag = handle
+                self.grab_focus()
+                return True
+        return TimelineCanvas.do_button_press_event(self, event)
+
+    def do_motion_notify_event(self, event):
+        if self._foi_drag is not None:
+            self._drag_to(event.y)
+            return True
+        if self._handle_at(event.y) is not None:
+            self._set_cursor_name("ns-resize")
+            self.emit(
+                "position-hovered",
+                self.view.x_to_frame(event.x),
+                self.frequency_under(event.y),
+            )
+            return True
+        return TimelineCanvas.do_motion_notify_event(self, event)
+
+    def do_button_release_event(self, event):
+        if self._foi_drag is not None and event.button == 1:
+            self._foi_drag = None
+            self.set_foi(*self._foi)
+            return True
+        return TimelineCanvas.do_button_release_event(self, event)
+
+    # ------------------------------------------------------------------
     # Drawing
     # ------------------------------------------------------------------
 
@@ -195,12 +309,8 @@ class SpectrogramView(TimelineCanvas):
             self._draw_progress(cr, top, height, width)
 
         self._draw_frequency_grid(cr, top, height, width)
-        if channel > 0:
-            set_source(cr, PALETTE.lane_border)
-            cr.set_line_width(1.0)
-            cr.move_to(0, round(top) + 0.5)
-            cr.line_to(width, round(top) + 0.5)
-            cr.stroke()
+        self._draw_note_names(cr, top, height, width)
+        self._draw_foi_handles(cr, top, height, width)
         self._draw_channel_label(cr, channel, top, width)
 
     def _draw_progress(self, cr, top: float, height: float, width: int) -> None:
@@ -216,6 +326,7 @@ class SpectrogramView(TimelineCanvas):
         analyzer = self.analyzer
         rows = analyzer.n_rows
         nyquist = self.document.samplerate / 2.0
+        low, high = self._foi
         cr.select_font_face("sans")
         cr.set_font_size(9)
         cr.set_line_width(1.0)
@@ -224,8 +335,17 @@ class SpectrogramView(TimelineCanvas):
             frequency = 1000.0 * (2.0**octave)
             if not analyzer.f_min <= frequency <= nyquist:
                 continue
+            # Inside the band the note names are the better ruler.
+            if low <= frequency <= high:
+                continue
             y = top + height - analyzer.row_of_frequency(frequency) * height / rows
             if not top <= y <= top + height:
+                continue
+            # An FOI handle carries its own label at the same height.
+            if any(
+                abs(self._y_of(edge, top, height) - y) < _GRIP_HEIGHT
+                for edge in self._foi
+            ):
                 continue
             set_source(cr, PALETTE.grid_line)
             cr.move_to(0, round(y) + 0.5)
@@ -235,6 +355,82 @@ class SpectrogramView(TimelineCanvas):
             label = format_hz(frequency)
             set_source(cr, PALETTE.ruler_text)
             cr.move_to(4, y - 3)
+            cr.show_text(label)
+
+    def _draw_note_names(self, cr, top: float, height: float, width: int) -> None:
+        """Name the naturals inside the band, C by C across the whole lane.
+
+        The dense rows are there to tell notes apart, so the band gets a
+        musical ruler rather than the kHz one.  Only C is worth a line across
+        the image; the rest are ticks, and the names drop out if the lane is
+        squeezed too small to read them.
+        """
+        notes = white_keys_between(*self._foi)
+        if not notes:
+            return
+        cr.select_font_face("sans")
+        cr.set_font_size(8)
+        cr.set_line_width(1.0)
+
+        # A semitone is the closest two naturals ever get, so it decides
+        # whether there is room for text at all.
+        semitone = abs(
+            self._y_of(notes[0][0] * 2.0 ** (1 / 12.0), top, height)
+            - self._y_of(notes[0][0], top, height)
+        )
+        room_for_names = semitone >= _NOTE_LABEL_PX
+
+        for frequency, name in notes:
+            y = self._y_of(frequency, top, height)
+            if not top <= y <= top + height:
+                continue
+            if name.startswith("C"):
+                set_source(cr, PALETTE.grid_line)
+                cr.move_to(0, round(y) + 0.5)
+                cr.line_to(width, round(y) + 0.5)
+                cr.stroke()
+            set_source(cr, PALETTE.note_tick)
+            cr.rectangle(0, round(y), _NOTE_TICK_PX, 1)
+            cr.fill()
+            # A handle label owns its height; the notes at the very edges of
+            # the band would print straight through it.
+            crowded = any(
+                abs(self._y_of(edge, top, height) - y) < _GRIP_HEIGHT
+                for edge in self._foi
+            )
+            if room_for_names and not crowded:
+                set_source(cr, PALETTE.note_text)
+                cr.move_to(_NOTE_TICK_PX + 3, round(y) + 3)
+                cr.show_text(name)
+
+    def _draw_foi_handles(self, cr, top: float, height: float, width: int) -> None:
+        """The two draggable edges of the band of interest, one line each."""
+        cr.select_font_face("sans")
+        cr.set_font_size(9)
+        cr.set_line_width(1.0)
+        for index, frequency in enumerate(self._foi):
+            y = self._y_of(frequency, top, height)
+            if not top - 1 <= y <= top + height + 1:
+                continue
+            dragging = self._foi_drag == index
+            set_source(cr, PALETTE.foi_line_active if dragging else PALETTE.foi_line)
+            cr.move_to(0, round(y) + 0.5)
+            cr.line_to(width, round(y) + 0.5)
+            cr.stroke()
+
+            set_source(cr, PALETTE.foi_grip)
+            cr.rectangle(0, round(y) - _GRIP_HEIGHT / 2, _GRIP_WIDTH, _GRIP_HEIGHT)
+            cr.fill()
+            # Two notches, so the grip reads as something to take hold of.
+            set_source(cr, PALETTE.foi_grip_text)
+            for offset in (-2, 1):
+                cr.rectangle(3, round(y) + offset, _GRIP_WIDTH - 6, 1)
+            cr.fill()
+
+            label = format_hz(frequency)
+            extents = cr.text_extents(label)
+            set_source(cr, PALETTE.foi_grip)
+            cr.move_to(_GRIP_WIDTH + 4, round(y) + extents.height / 2)
             cr.show_text(label)
 
     def _draw_channel_label(self, cr, channel: int, top: float, width: int) -> None:

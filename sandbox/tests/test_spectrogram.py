@@ -17,6 +17,24 @@ from fflewddur.dsp.spectrogram import (
 RATE = 44100
 
 
+def approx(value, tolerance=1e-6):
+    """Small stand-in for pytest.approx, so this file also runs standalone."""
+
+    class _Approx:
+        def __eq__(self, other):
+            got, want = np.asarray(other, float), np.asarray(value, float)
+            if got.shape != want.shape:
+                return False
+            return bool(
+                np.all(np.abs(got - want) <= tolerance * np.maximum(1.0, np.abs(want)))
+            )
+
+        def __repr__(self):
+            return f"approx({value})"
+
+    return _Approx()
+
+
 def tone(frequency, seconds=2.0, amplitude=1.0, rate=RATE, channels=1):
     t = np.arange(int(seconds * rate)) / rate
     wave = (amplitude * np.sin(2 * np.pi * frequency * t)).astype(np.float32)
@@ -33,13 +51,52 @@ def analyze(samples, columns=64, rate=RATE):
 # ------------------------------------------------------------------ geometry
 
 
-def test_rows_are_48_per_octave():
+def test_rows_are_denser_inside_the_band_of_interest():
     analyzer = SpectrogramAnalyzer(RATE)
-    assert abs(analyzer.row_freqs[48] / analyzer.row_freqs[0] - 2.0) < 1e-9
+    scale = analyzer.scale
+    low, high = analyzer.foi
+    assert (low, high) == approx((125.0, 1000.0))
+
+    def rows_per_octave(f0, f1):
+        return (scale.row_of_frequency(f1) - scale.row_of_frequency(f0)) / np.log2(f1 / f0)
+
+    assert rows_per_octave(low * 1.1, high / 1.1) == approx(96.0)  # 2x base
+    assert rows_per_octave(30.0, 60.0) == approx(24.0)  # half, below
+    assert rows_per_octave(2000.0, 4000.0) == approx(24.0)  # half, above
+
     assert analyzer.row_freqs[0] == analyzer.f_min
     assert analyzer.row_freqs[-1] <= RATE / 2
-    # 20 Hz to 22.05 kHz is about 10.1 octaves.
-    assert 480 < analyzer.n_rows < 500
+    assert np.all(np.diff(analyzer.row_freqs) > 0)
+    # Three octaves at 96 plus about 7.1 at 24.
+    assert 440 < analyzer.n_rows < 480
+
+
+def test_row_edges_meet_between_rows():
+    """Bands must tile the axis, including where the density changes."""
+    scale = SpectrogramAnalyzer(RATE).scale
+    assert len(scale.row_edges) == scale.n_rows + 1
+    assert np.all(np.diff(scale.row_edges) > 0)
+    # Each row sits inside its own band, and the bands touch.
+    assert np.all(scale.row_edges[:-1] < scale.row_freqs)
+    assert np.all(scale.row_freqs < scale.row_edges[1:])
+
+
+def test_foi_can_be_moved_and_stays_sane():
+    scale = SpectrogramAnalyzer(RATE).scale
+    moved = scale.with_foi(2000.0, 8000.0)
+    assert moved.foi == approx((2000.0, 8000.0))
+    rows = (moved.row_of_frequency(6000.0) - moved.row_of_frequency(3000.0))
+    assert rows == approx(96.0), "the new band got the dense rows"
+
+    # Handles cannot cross, or sit on top of each other.
+    squashed = scale.with_foi(1000.0, 100.0)
+    assert squashed.foi[1] > squashed.foi[0]
+    assert np.log2(squashed.foi[1] / squashed.foi[0]) == approx(0.25)
+
+    # Nor escape the analysable range.
+    clamped = scale.with_foi(0.001, 1e9)
+    assert clamped.foi[0] >= scale.f_min
+    assert clamped.foi[1] <= scale.f_max
 
 
 def test_row_frequency_roundtrip():

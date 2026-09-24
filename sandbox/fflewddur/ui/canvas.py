@@ -18,6 +18,10 @@ EDGE_GRAB_PX = 5
 #: Below this a click is a click, not a zero-width drag-selection.
 CLICK_SLOP_PX = 3
 
+#: Blank canvas between one channel's lane and the next, so two lanes of the
+#: same material do not read as one.
+LANE_GAP_PX = 8
+
 
 class TimelineCanvas(Gtk.DrawingArea):
     """A time-axis canvas with one lane per channel."""
@@ -98,7 +102,25 @@ class TimelineCanvas(Gtk.DrawingArea):
 
     def update_height_request(self) -> None:
         channels = max(1, self.document.n_channels)
-        self.set_size_request(-1, self.natural_lane_height() * channels)
+        self.set_size_request(
+            -1, self.natural_lane_height() * channels + self._total_gap()
+        )
+
+    def _total_gap(self) -> int:
+        return LANE_GAP_PX * (max(1, self.document.n_channels) - 1)
+
+    def lane_height(self) -> float:
+        """Height of one channel's lane, once the gaps are taken out."""
+        channels = max(1, self.document.n_channels)
+        usable = self.get_allocated_height() - self._total_gap()
+        return max(1.0, usable / channels)
+
+    def lane_geometry(self, y: float) -> tuple[float, float]:
+        """(top, height) of the lane `y` falls in."""
+        channels = max(1, self.document.n_channels)
+        height = self.lane_height()
+        lane = min(max(int(y // (height + LANE_GAP_PX)), 0), channels - 1)
+        return lane * (height + LANE_GAP_PX), height
 
     def _on_realize(self, _widget):
         window = self.get_window()
@@ -130,10 +152,17 @@ class TimelineCanvas(Gtk.DrawingArea):
             return True
 
         channels = max(1, self.document.n_channels)
-        lane_height = height / channels
+        lane_height = self.lane_height()
         self.prepare_frame(width, lane_height)
         for channel in range(channels):
-            self.draw_lane(cr, channel, channel * lane_height, lane_height, width)
+            top = channel * (lane_height + LANE_GAP_PX)
+            self.draw_lane(cr, channel, top, lane_height, width)
+
+        set_source(cr, PALETTE.lane_gutter)
+        for channel in range(1, channels):
+            top = channel * (lane_height + LANE_GAP_PX) - LANE_GAP_PX
+            cr.rectangle(0, top, width, LANE_GAP_PX)
+        cr.fill()
 
         self._draw_selection(cr, width, height)
         self._draw_marker(cr, self.document.cursor, height, PALETTE.cursor)
@@ -205,11 +234,13 @@ class TimelineCanvas(Gtk.DrawingArea):
             self.document.cursor = frame
         return True
 
+    def frequency_under(self, y: float) -> float:
+        """Frequency at `y`, or -1 for views without a pitch axis."""
+        top, height = self.lane_geometry(y)
+        return self.frequency_at(y, top, height) if height else -1.0
+
     def do_motion_notify_event(self, event):
-        channels = max(1, self.document.n_channels)
-        lane_height = self.get_allocated_height() / channels
-        lane = min(int(event.y // lane_height), channels - 1) if lane_height else 0
-        frequency = self.frequency_at(event.y, lane * lane_height, lane_height)
+        frequency = self.frequency_under(event.y)
         self.emit("position-hovered", self.view.x_to_frame(event.x), frequency)
 
         if self._drag_mode is None:

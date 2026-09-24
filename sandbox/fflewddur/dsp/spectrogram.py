@@ -44,6 +44,17 @@ F_MIN = 20.0
 #: Vertical scale.  The user-facing knob.
 PIXELS_PER_OCTAVE = 48
 
+#: Band of interest: the rows worth spending pixels on.  Most of what anyone
+#: wants to see sits in a limited range, so it is analysed at twice the base
+#: density and everything else at half, which costs no extra FFTs — only the
+#: reduction into rows changes.
+FOI_DEFAULT = (125.0, 1000.0)
+FOI_INSIDE = 2.0
+FOI_OUTSIDE = 0.5
+
+#: Handles may not be dragged closer together than this, in octaves.
+FOI_MIN_OCTAVES = 0.25
+
 #: Displayed dynamic range, dB relative to a full-scale sine.
 DB_FLOOR = -90.0
 DB_CEILING = 0.0
@@ -107,6 +118,92 @@ def _decimate_by_two(samples: np.ndarray) -> np.ndarray:
     return out
 
 
+class FrequencyScale:
+    """Maps frequency to row, at a density that changes with the band.
+
+    Rows are uniform per octave inside each of three segments — below the band
+    of interest, inside it, above it — so the mapping is piecewise linear in
+    log frequency and invertible in closed form.  Everything else in here works
+    from `row_freqs` and `row_edges`, so nothing else needs to know the axis is
+    not uniform.
+    """
+
+    def __init__(
+        self,
+        f_min: float,
+        f_max: float,
+        base: float = PIXELS_PER_OCTAVE,
+        foi: tuple[float, float] = FOI_DEFAULT,
+        inside: float = FOI_INSIDE,
+        outside: float = FOI_OUTSIDE,
+    ):
+        self.f_min = float(f_min)
+        self.f_max = float(f_max)
+        self.base = float(base)
+        self.inside_density = self.base * float(inside)
+        self.outside_density = self.base * float(outside)
+
+        self.octaves = math.log2(self.f_max / self.f_min)
+        # Clamp in frequency and keep those exact values: a round trip through
+        # log2 would leave 1000 Hz reading as 999.9999999999998, and these are
+        # compared against and put on screen.
+        low = min(max(float(foi[0]), self.f_min), self.f_max)
+        high = min(max(float(foi[1]), low), self.f_max)
+        self.foi = (low, high)
+        self._l1 = float(self._octave_of(low))
+        self._l2 = float(self._octave_of(high))
+
+        # Row index at each break point, so the inverse can pick its segment.
+        self._r1 = self._l1 * self.outside_density
+        self._r2 = self._r1 + (self._l2 - self._l1) * self.inside_density
+
+        self.n_rows = max(1, int(math.floor(self.row_of_frequency(self.f_max))) + 1)
+        self.row_freqs = self.frequency_of_row(np.arange(self.n_rows))
+        #: Band edges: row r spans row_edges[r] to row_edges[r + 1].
+        self.row_edges = self.frequency_of_row(np.arange(self.n_rows + 1) - 0.5)
+
+    def _octave_of(self, frequency):
+        return np.log2(np.maximum(frequency, 1e-9) / self.f_min)
+
+    def _frequency_at_octave(self, octaves):
+        return self.f_min * 2.0**octaves
+
+    def row_of_frequency(self, frequency):
+        """Row index, fractional; accepts a scalar or an array."""
+        octaves = self._octave_of(frequency)
+        below = octaves * self.outside_density
+        within = self._r1 + (octaves - self._l1) * self.inside_density
+        above = self._r2 + (octaves - self._l2) * self.outside_density
+        row = np.where(octaves <= self._l1, below,
+                       np.where(octaves <= self._l2, within, above))
+        return row if np.ndim(row) else float(row)
+
+    def frequency_of_row(self, row):
+        """Inverse of :meth:`row_of_frequency`; accepts a scalar or an array."""
+        row = np.asarray(row, dtype=np.float64)
+        below = row / self.outside_density
+        within = self._l1 + (row - self._r1) / self.inside_density
+        above = self._l2 + (row - self._r2) / self.outside_density
+        octaves = np.where(row <= self._r1, below,
+                           np.where(row <= self._r2, within, above))
+        frequency = self._frequency_at_octave(octaves)
+        return frequency if frequency.ndim else float(frequency)
+
+    def with_foi(self, low: float, high: float) -> "FrequencyScale":
+        """The same scale over a different band, with the handles kept apart."""
+        gap = 2.0**FOI_MIN_OCTAVES
+        low = min(max(float(low), self.f_min), self.f_max / gap)
+        high = min(max(float(high), low * gap), self.f_max)
+        return FrequencyScale(
+            self.f_min,
+            self.f_max,
+            self.base,
+            (low, high),
+            self.inside_density / self.base,
+            self.outside_density / self.base,
+        )
+
+
 class DecimationPyramid:
     """Successively halved copies of a buffer, built on demand."""
 
@@ -145,6 +242,7 @@ class SpectrogramAnalyzer:
         fft_size: int = FFT_SIZE,
         db_floor: float = DB_FLOOR,
         db_ceiling: float = DB_CEILING,
+        foi: tuple[float, float] = FOI_DEFAULT,
     ):
         self.samplerate = int(samplerate)
         self.pixels_per_octave = int(pixels_per_octave)
@@ -154,11 +252,11 @@ class SpectrogramAnalyzer:
         self.db_ceiling = float(db_ceiling)
 
         nyquist = self.samplerate / 2.0
-        octaves = math.log2(nyquist / self.f_min)
-        self.n_rows = max(1, int(math.floor(octaves * self.pixels_per_octave)) + 1)
-        self.row_freqs = self.f_min * 2.0 ** (
-            np.arange(self.n_rows) / self.pixels_per_octave
+        self.scale = FrequencyScale(
+            self.f_min, nyquist, self.pixels_per_octave, foi
         )
+        self.n_rows = self.scale.n_rows
+        self.row_freqs = self.scale.row_freqs
 
         # Periodic Hann, and the power a full-scale sine puts in its peak bin.
         self._window = np.hanning(self.fft_size + 1)[:-1].astype(np.float32)
@@ -189,13 +287,18 @@ class SpectrogramAnalyzer:
     # Geometry
     # ------------------------------------------------------------------
 
-    def row_of_frequency(self, frequency: float) -> float:
-        if frequency <= 0:
-            return 0.0
-        return self.pixels_per_octave * math.log2(frequency / self.f_min)
+    @property
+    def foi(self) -> tuple[float, float]:
+        """The band drawn at the higher row density."""
+        return self.scale.foi
 
-    def frequency_of_row(self, row: float) -> float:
-        return self.f_min * 2.0 ** (row / self.pixels_per_octave)
+    def row_of_frequency(self, frequency):
+        if np.ndim(frequency) == 0 and frequency <= 0:
+            return 0.0
+        return self.scale.row_of_frequency(frequency)
+
+    def frequency_of_row(self, row):
+        return self.scale.frequency_of_row(row)
 
     # ------------------------------------------------------------------
     # Analysis
@@ -246,10 +349,13 @@ class SpectrogramAnalyzer:
         return self._to_columns(band, hop, fpp_level, columns)
 
     def _row_bin_edges(self, rows: np.ndarray, rate: float) -> np.ndarray:
-        """FFT bin index at each row's lower edge, plus the top row's upper edge."""
-        half_step = 2.0 ** (0.5 / self.pixels_per_octave)
-        freqs = self.row_freqs[rows]
-        boundaries = np.concatenate([freqs / half_step, [freqs[-1] * half_step]])
+        """FFT bin index at each row's lower edge, plus the top row's upper edge.
+
+        Rows within a level are contiguous — level falls as frequency rises —
+        so their band edges are a slice of the scale's precomputed ones, which
+        stay correct where the row density changes.
+        """
+        boundaries = self.scale.row_edges[rows[0] : rows[-1] + 2]
         bins = np.round(boundaries * self.fft_size / rate).astype(np.intp)
         n_bins = self.fft_size // 2 + 1
         np.clip(bins, 0, n_bins - 1, out=bins)
