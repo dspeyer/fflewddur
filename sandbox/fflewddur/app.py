@@ -48,6 +48,7 @@ class FflewddurApplication(Gtk.Application):
             ("new", self._on_new),
             ("open", self._on_open),
             ("about", self._on_about),
+            ("system-info", self._on_system_info),
             ("quit", self._on_quit),
         ):
             action = Gio.SimpleAction.new(name, None)
@@ -103,7 +104,6 @@ class FflewddurApplication(Gtk.Application):
             dialogs.show_error(window, "Could not open file", str(exc))
             return False
         window.add_document(document)
-        window.set_status(f"Opened {path}")
         return True
 
     # ------------------------------------------------------------------
@@ -121,6 +121,9 @@ class FflewddurApplication(Gtk.Application):
 
     def _on_about(self, *_args) -> None:
         dialogs.show_about(self._ensure_window())
+
+    def _on_system_info(self, *_args) -> None:
+        dialogs.show_system_info(self._ensure_window(), self.playback)
 
     def _on_quit(self, *_args) -> None:
         if self.window is not None and not self.window.close_all_editors():

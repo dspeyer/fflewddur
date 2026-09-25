@@ -26,11 +26,14 @@ class PlaybackEngine(GObject.GObject):
         "position-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
-    #: Shown in the status bar so the user knows whether they'll hear anything.
+    #: Names the backend for the diagnostics report.
     description = "none"
 
     def __init__(self):
         super().__init__()
+        #: Why this backend and not a better one.  Nothing in the window says
+        #: so any more, so it has to survive for Help ▸ System Information.
+        self.reason = ""
         self._document = None
         self._start = 0
         self._end = 0
@@ -119,6 +122,10 @@ class SilentEngine(PlaybackEngine):
 
     description = "silent (no audio device)"
 
+    def __init__(self, reason: str = ""):
+        super().__init__()
+        self.reason = reason
+
     def _begin(self) -> None:
         self._t0 = time.monotonic()
 
@@ -137,9 +144,10 @@ class SoundDeviceEngine(PlaybackEngine):
 
     description = "sounddevice"
 
-    def __init__(self, sounddevice_module):
+    def __init__(self, sounddevice_module, reason: str = ""):
         super().__init__()
         self._sd = sounddevice_module
+        self.reason = reason
         self._stream = None
         self._cursor = 0  # read position, touched only by the audio thread
 
@@ -184,15 +192,20 @@ class SoundDeviceEngine(PlaybackEngine):
 
 
 def create_engine() -> PlaybackEngine:
-    """Best available backend, falling back to silence."""
+    """Best available backend, falling back to silence.
+
+    Each way of failing says so in `reason`, because a silent app with no
+    explanation is the one bug report nobody can act on.
+    """
     try:
         import sounddevice
-    except Exception:
-        return SilentEngine()
+    except Exception as exc:
+        return SilentEngine(f"sounddevice will not import: {exc}")
     try:
         if not sounddevice.query_devices():
-            return SilentEngine()
-        sounddevice.query_devices(kind="output")
-    except Exception:
-        return SilentEngine()
-    return SoundDeviceEngine(sounddevice)
+            return SilentEngine("sounddevice reports no audio devices at all")
+        output = sounddevice.query_devices(kind="output")
+    except Exception as exc:
+        return SilentEngine(f"no usable output device: {exc}")
+    name = output.get("name", "?") if isinstance(output, dict) else str(output)
+    return SoundDeviceEngine(sounddevice, f"output device: {name}")

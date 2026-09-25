@@ -13,7 +13,9 @@ def format_time(frames: int, samplerate: int, precision: int = 3) -> str:
         return "--"
     seconds = frames / samplerate
     sign = "-" if seconds < 0 else ""
-    seconds = abs(seconds)
+    # Round before splitting it up: 59.98 s at one decimal has to become
+    # 1:00.0, not 0:60.0, and the seconds field alone cannot carry it.
+    seconds = round(abs(seconds), precision)
     hours, rem = divmod(seconds, 3600)
     minutes, secs = divmod(rem, 60)
     # Two integer digits, plus the point and the fraction when asked for one.
@@ -37,13 +39,45 @@ def format_hz(frequency: float) -> str:
 A4_HZ = 440.0
 A4_MIDI = 69
 
-#: Semitone within the octave -> name, for the seven naturals only.
-WHITE_KEYS = {0: "C", 2: "D", 4: "E", 5: "F", 7: "G", 9: "A", 11: "B"}
+#: Semitone within the octave -> name.  Sharps, by convention.
+NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
+#: Which of those are the naturals — the white keys of a keyboard.
+WHITE_KEYS = frozenset((0, 2, 4, 5, 7, 9, 11))
 
 
 def note_name(midi: int) -> str:
-    """"A4" for MIDI 69.  Only meaningful for a white key."""
-    return f"{WHITE_KEYS[midi % 12]}{midi // 12 - 1}"
+    """"A4" for MIDI 69, "A#4" for 70."""
+    return f"{NOTE_NAMES[midi % 12]}{midi // 12 - 1}"
+
+
+def nearest_note(frequency: float) -> str:
+    """Name of the closest equal-tempered semitone, or "" for silence."""
+    if frequency <= 0:
+        return ""
+    return note_name(round(12 * math.log2(frequency / A4_HZ)) + A4_MIDI)
+
+
+def cents_off(frequency: float) -> float:
+    """How far above (+) or below (-) the nearest semitone, in cents.
+
+    Always within half a semitone of it, so the result is in [-50, 50].
+    """
+    if frequency <= 0:
+        return 0.0
+    semitones = 12 * math.log2(frequency / A4_HZ)
+    return 100.0 * (semitones - round(semitones))
+
+
+def describe_pitch(frequency: float) -> str:
+    """The nearest note and how far off it is: "A#4 +12¢"."""
+    name = nearest_note(frequency)
+    if not name:
+        return ""
+    cents = int(round(cents_off(frequency)))
+    # A real minus sign, to match the dashes the rest of the UI uses, and so
+    # it cannot be read as a hyphen in the note name.
+    return f"{name} {'+' if cents >= 0 else '−'}{abs(cents)}¢"
 
 
 def white_keys_between(low: float, high: float) -> list[tuple[float, str]]:

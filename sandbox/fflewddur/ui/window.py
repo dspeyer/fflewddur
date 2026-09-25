@@ -1,8 +1,10 @@
-"""The main window: menu bar, toolbar, tabbed editors, status bar."""
+"""The main window: menu bar, toolbar and tabbed editors.
+
+Nothing sits below the notebook: each tab carries its own single row of
+readouts and overlay controls.
+"""
 
 from __future__ import annotations
-
-from contextlib import contextmanager
 
 import numpy as np
 from gi.repository import Gio, GLib, Gtk
@@ -19,9 +21,6 @@ from .editor_view import EditorView
 #: Length of a default "Insert Silence", in seconds.
 SILENCE_SECONDS = 1.0
 
-#: How long a transient status message stays up, in milliseconds.
-STATUS_TIMEOUT_MS = 6000
-
 
 class MainWindow(Gtk.ApplicationWindow):
     """Single window hosting every open document as a tab."""
@@ -34,12 +33,10 @@ class MainWindow(Gtk.ApplicationWindow):
 
         self.playback = application.playback
         self.clipboard = application.audio_clipboard
-        self._status_timeout = 0
         # Showing the waveform is a window-wide choice, so tabs agree and a
         # new tab opens the way the last one looked.  The spectrogram is not
         # optional: it is what the editor shows.
         self._waveform_visible = False
-        self._midi_updating = False
 
         self._build_ui()
         self._create_actions()
@@ -70,8 +67,6 @@ class MainWindow(Gtk.ApplicationWindow):
 
         self.placeholder = self._build_placeholder()
         root.pack_start(self.placeholder, True, True, 0)
-
-        root.pack_start(self._build_status_bar(), False, False, 0)
 
     def _build_toolbar(self) -> Gtk.Widget:
         toolbar = Gtk.Toolbar()
@@ -104,116 +99,6 @@ class MainWindow(Gtk.ApplicationWindow):
         box.pack_start(title, False, False, 0)
         box.pack_start(hint, False, False, 0)
         return box
-
-    def _build_status_bar(self) -> Gtk.Widget:
-        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        bar.set_border_width(4)
-        self.status_label = Gtk.Label(xalign=0.0, label="Ready")
-        self.status_label.set_ellipsize(3)  # Pango.EllipsizeMode.END
-        self.backend_label = Gtk.Label(xalign=1.0, label=f"Audio: {self.playback.description}")
-        for label in (self.status_label, self.backend_label):
-            label.get_style_context().add_class("dim-label")
-        bar.pack_start(self.status_label, True, True, 0)
-        bar.pack_end(self.backend_label, False, False, 0)
-        bar.pack_end(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
-        bar.pack_end(self._build_midi_status(), False, False, 0)
-        return bar
-
-    def _build_midi_status(self) -> Gtk.Widget:
-        """Which overlay is loaded, and the two things you can do to it."""
-        self.midi_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        self.midi_label = Gtk.Label(xalign=1.0)
-        self.midi_label.set_ellipsize(3)  # Pango.EllipsizeMode.END
-        self.midi_label.set_max_width_chars(22)
-        self.midi_label.get_style_context().add_class("dim-label")
-        # Its own label, so a long filename ellipsizes without taking the
-        # offset with it.
-        self.midi_offset_label = Gtk.Label(xalign=1.0)
-        self.midi_offset_label.get_style_context().add_class("dim-label")
-
-        self.midi_toggle = Gtk.ToggleButton(
-            relief=Gtk.ReliefStyle.NONE, focus_on_click=False
-        )
-        # An open eye means the notes are on screen; the tooltip says what
-        # clicking will do, since the icon is saying what is true now.
-        self.midi_eye = Gtk.Image.new_from_icon_name(
-            "view-reveal-symbolic", Gtk.IconSize.MENU
-        )
-        self.midi_toggle.add(self.midi_eye)
-        self.midi_toggle.connect("toggled", self._on_midi_toggled)
-
-        # Wired to the action, so it greys itself out when there is no
-        # selection to search in.
-        self.midi_snap = Gtk.Button(
-            label="Snap", relief=Gtk.ReliefStyle.NONE, focus_on_click=False
-        )
-        self.midi_snap.set_tooltip_text(
-            "Shift the overlay to fit the notes to the audio, within the selection"
-        )
-        self.midi_snap.set_action_name("win.snap-midi")
-
-        close = Gtk.Button(relief=Gtk.ReliefStyle.NONE, focus_on_click=False)
-        close.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
-        close.set_tooltip_text("Close the overlay")
-        close.connect("clicked", lambda *_: self._with_editor(EditorView.set_overlay, None))
-
-        self.midi_box.pack_start(self.midi_label, False, False, 0)
-        self.midi_box.pack_start(self.midi_snap, False, False, 0)
-        self.midi_box.pack_start(self.midi_offset_label, False, False, 0)
-        self.midi_box.pack_start(self.midi_toggle, False, False, 0)
-        self.midi_box.pack_start(close, False, False, 0)
-        # Nothing to show until a file is loaded.
-        self.midi_box.set_no_show_all(True)
-        return self.midi_box
-
-    def _refresh_midi_status(self) -> None:
-        editor = self.current_editor
-        overlay = editor.overlay if editor is not None else None
-        if overlay is None:
-            self.midi_box.hide()
-            return
-        # no_show_all keeps the window's show_all away from this box, but it
-        # also blocks show_all *on* the box, so the children are shown one by
-        # one and the box itself with a plain show(), which ignores the flag.
-        for child in self.midi_box.get_children():
-            child.show_all()
-        self.midi_box.show()
-        offset = editor.overlay_offset
-        self.midi_label.set_text(overlay.name)
-        self.midi_offset_label.set_text(
-            f"{offset:+.2f} s" if abs(offset) >= 0.005 else ""
-        )
-        self.midi_label.set_tooltip_text(
-            f"{overlay.path} — {len(overlay)} notes" if overlay.path else overlay.name
-        )
-        # The handler would bounce straight back into the editor.
-        with self._midi_toggle_held():
-            self.midi_toggle.set_active(editor.overlay_visible)
-            self._show_midi_eye(editor.overlay_visible)
-
-    @contextmanager
-    def _midi_toggle_held(self):
-        self._midi_updating = True
-        try:
-            yield
-        finally:
-            self._midi_updating = False
-
-    def _show_midi_eye(self, showing: bool) -> None:
-        self.midi_eye.set_from_icon_name(
-            "view-reveal-symbolic" if showing else "view-conceal-symbolic",
-            Gtk.IconSize.MENU,
-        )
-        self.midi_toggle.set_tooltip_text(
-            "Hide the overlaid notes" if showing else "Show the overlaid notes"
-        )
-
-    def _on_midi_toggled(self, button) -> None:
-        if self._midi_updating:
-            return
-        showing = button.get_active()
-        self._show_midi_eye(showing)
-        self._with_editor(EditorView.set_overlay_visible, showing)
 
     def do_show(self):
         Gtk.ApplicationWindow.do_show(self)
@@ -307,7 +192,6 @@ class MainWindow(Gtk.ApplicationWindow):
                 action.set_enabled(bool(is_enabled))
 
         self.set_title(f"{doc.title} — {APP_NAME}" if doc else APP_NAME)
-        self._refresh_midi_status()
 
     # ------------------------------------------------------------------
     # Tabs
@@ -446,7 +330,6 @@ class MainWindow(Gtk.ApplicationWindow):
         except audio_io.AudioIOError as exc:
             dialogs.show_error(self, "Could not save", str(exc))
             return False
-        self.set_status(f"Saved {path}")
         self._on_document_state(editor)
         return True
 
@@ -461,13 +344,13 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def _on_undo(self, *_args) -> None:
         editor = self.current_editor
-        if editor and editor.document.undo():
-            self.set_status(f"Undid {editor.document.undo_stack.redo_label}")
+        if editor is not None:
+            editor.document.undo()
 
     def _on_redo(self, *_args) -> None:
         editor = self.current_editor
-        if editor and editor.document.redo():
-            self.set_status(f"Redid {editor.document.undo_stack.undo_label}")
+        if editor is not None:
+            editor.document.redo()
 
     def _on_copy(self, *_args) -> None:
         editor = self.current_editor
@@ -476,7 +359,6 @@ class MainWindow(Gtk.ApplicationWindow):
         document = editor.document
         start, end = document.selection
         self.clipboard.put(document.region(start, end), document.samplerate)
-        self.set_status(f"Copied {end - start} frames")
         self._update_actions()
 
     def _on_cut(self, *_args) -> None:
@@ -497,10 +379,14 @@ class MainWindow(Gtk.ApplicationWindow):
         if data is None:
             return
         if not self.clipboard.rate_matches(document.samplerate):
-            self.set_status(
-                f"Pasted at {self.clipboard.samplerate} Hz into a "
-                f"{document.samplerate} Hz file — pitch will be off "
-                "until resampling lands"
+            # Nothing resamples yet, so this changes the pitch of what is
+            # pasted.  Worth interrupting for; it is not an everyday mistake.
+            dialogs.show_warning(
+                self,
+                "Pasting across sample rates",
+                f"The clipboard holds {self.clipboard.samplerate} Hz audio and "
+                f"this file is {document.samplerate} Hz, so what you paste will "
+                "play back at the wrong pitch until resampling lands.",
             )
         if document.has_selection:
             start, end = document.selection
@@ -556,7 +442,6 @@ class MainWindow(Gtk.ApplicationWindow):
         document = editor.document
         start, end = document.selection_or_all()
         document.apply_to_region(start, end, effect.fn, effect.label)
-        self.set_status(f"Applied {effect.label}")
 
     # ------------------------------------------------------------------
     # MIDI overlay
@@ -575,10 +460,6 @@ class MainWindow(Gtk.ApplicationWindow):
             dialogs.show_error(self, "Could not open MIDI file", str(exc))
             return
         editor.set_overlay(overlay)
-        if not len(overlay):
-            self.set_status(f"{overlay.name} holds no notes")
-        else:
-            self.set_status(f"Overlaid {len(overlay)} notes from {overlay.name}")
 
     def _on_snap_midi(self, *_args) -> None:
         editor = self.current_editor
@@ -588,8 +469,7 @@ class MainWindow(Gtk.ApplicationWindow):
             return
         cache = editor.spectrogram.analysis
         if cache is None:
-            self.set_status("Still analysing — try again in a moment")
-            return
+            return  # still analysing; the lane says so
 
         start, end = editor.document.selection
         # A quarter note is as far as anything is allowed to move: further and
@@ -604,23 +484,13 @@ class MainWindow(Gtk.ApplicationWindow):
             editor.overlay_offset,
             limit,
         )
-        if alignment is None:
-            self.set_status("Nothing in the selection to snap to")
-            return
-
-        moved = alignment.offset - editor.overlay_offset
-        editor.set_overlay_offset(alignment.offset)
-        if abs(moved) < 1e-9:
-            self.set_status("Already the best fit within a quarter note")
-        else:
-            self.set_status(
-                f"Snapped {moved:+.3f} s, to {alignment.offset:+.3f} s "
-                f"(searched ±{limit:.2f} s)"
-            )
+        if alignment is not None:
+            editor.set_overlay_offset(alignment.offset)
 
     def _on_overlay_changed(self, editor) -> None:
+        # Snap needs an overlay to work on; the row itself is the tab's.
         if editor is self.current_editor:
-            self._refresh_midi_status()
+            self._update_actions()
 
     # ------------------------------------------------------------------
     # View
@@ -631,9 +501,6 @@ class MainWindow(Gtk.ApplicationWindow):
         self._waveform_visible = state.get_boolean()
         for editor in self.editors:
             editor.set_waveform_visible(self._waveform_visible)
-        self.set_status(
-            "Waveform shown" if self._waveform_visible else "Waveform hidden"
-        )
 
     # ------------------------------------------------------------------
     # Transport
@@ -683,21 +550,6 @@ class MainWindow(Gtk.ApplicationWindow):
         if editor is not None:
             editor.document.cursor = editor.document.n_frames
             editor.scroll_to_cursor()
-
-    # ------------------------------------------------------------------
-    # Status bar
-    # ------------------------------------------------------------------
-
-    def set_status(self, message: str) -> None:
-        self.status_label.set_text(message)
-        if self._status_timeout:
-            GLib.source_remove(self._status_timeout)
-        self._status_timeout = GLib.timeout_add(STATUS_TIMEOUT_MS, self._clear_status)
-
-    def _clear_status(self) -> bool:
-        self.status_label.set_text("Ready")
-        self._status_timeout = 0
-        return False
 
 
 def _empty_like(document: AudioDocument) -> np.ndarray:

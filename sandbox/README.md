@@ -20,13 +20,16 @@ python3 -m fflewddur [files...]
 
 `sounddevice` is optional. Without it (or without an audio device) the app runs
 on a silent playback backend — the playhead moves in real time, you just don't
-hear anything. The status bar says which backend is live. `scipy` is optional
+hear anything. Nothing in the window says so; Help ▸ System Information says
+which backend is live and why. `scipy` is optional
 too: its FFT is several times faster than numpy's, so the spectrogram finishes
 analysing sooner.
 
 ## What works
 
-- Single window: menu bar, toolbar, one tab per open file, status bar.
+- Single window: menu bar, toolbar, one tab per open file. Each tab ends in
+  one row of readouts — format, selection, pointer — and, when an overlay is
+  loaded, its controls.
 - Spectrogram — the main view, always on. Log frequency, one lane per channel,
   scrolling vertically rather than squashing the scale.
 - Band of interest — two handles on the frequency axis (125 Hz and 1 kHz to
@@ -37,11 +40,11 @@ analysing sooner.
   on, with a line across the image at every C. Outside it stays in kHz.
 - MIDI overlay (File ▸ Open MIDI Overlay…, Ctrl+M, or the button beside Save) —
   the notes of a MIDI file drawn over the analysis as translucent bars, each a
-  quarter tone thick, so they magnify with the band of interest. The status bar
-  names the file and offers show/hide and close.
+  quarter tone thick, so they magnify with the band of interest. The tab's
+  bottom row names the file and offers snap, show/hide and close.
 - Lining the overlay up: take hold of any note bar and drag sideways. The notes
   follow the pointer at a lower opacity, so you can see what is underneath
-  while you aim; letting go commits, and the status bar shows the offset.
+  while you aim; letting go commits, and the offset is shown beside the name.
 - Snap: select the passage to fit and press Snap, which searches for the offset
   where the notes cover the most energy and the least silence. It looks only
   inside the selection — with nothing selected the button is greyed — and will
@@ -62,12 +65,16 @@ analysing sooner.
 - Effects menu: gain, normalize, fades, reverse, invert, DC removal, silence.
 - Open and save anything libsndfile handles; dirty-state tracking and
   save-before-close prompts.
+- Help ▸ System Information: the backend actually in use and why, the output
+  devices seen, library versions, and the toolkit — with a Copy button, for
+  when "it plays nothing" needs a bug report.
 
 ## Layout
 
 ```
 fflewddur/
   app.py            Gtk.Application: window, playback engine, clipboard
+  diagnostics.py    the System Information report
   core/             no GTK below this line, except GObject signals
     document.py     AudioDocument — buffer, selection, cursor, undo stack
     undo.py         ReplaceRegion, the one primitive every edit is built from
@@ -81,8 +88,8 @@ fflewddur/
     spectrogram.py  decimation pyramid + constant-Q analysis, pure numpy
     align.py        fitting a MIDI overlay to the analysis by shifting it
   ui/
-    window.py       menu bar, toolbar, notebook, actions, status bar
-    editor_view.py  one tab: ruler + canvases + scrollbar + info strip
+    window.py       menu bar, toolbar, notebook, actions
+    editor_view.py  one tab: ruler + canvases + scrollbar + the info row
     canvas.py       TimelineCanvas — the time axis both canvases share
     spectrogram.py  log-frequency lanes, always shown
     waveform.py     amplitude lanes, optional
@@ -142,7 +149,8 @@ powers of two rather than the allocation growing.
 
 - Effects have fixed parameters and no dialog or preview (`Effect.has_settings`
   is the hook for that).
-- Paste between different sample rates doesn't resample; it warns instead.
+- Paste between different sample rates doesn't resample; it puts up a
+  warning dialog and pastes anyway, at the wrong pitch.
 - Peaks rebuild in full after an edit — O(n), noticeable on very long files.
   The spectrogram cache is rebuilt in full too: a one-sample change re-analyses
   the document (about 5 s for five minutes of stereo, on a worker thread).
@@ -158,6 +166,7 @@ python3 tests/test_core.py          # document, undo, peaks, file I/O
 python3 tests/test_spectrogram.py   # decimation pyramid and analysis
 python3 tests/test_midi.py          # the MIDI reader
 python3 tests/test_align.py         # auto-snap, on synthesised performances
+python3 tests/test_diagnostics.py   # the report, and why playback fell back
 # or: pytest tests/
 ```
 

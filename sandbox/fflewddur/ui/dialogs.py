@@ -8,6 +8,7 @@ from gi.repository import Gtk
 
 from .. import APP_NAME, __version__
 from ..core.audio_io import AUDIO_EXTENSIONS
+from ..diagnostics import system_report
 
 
 def _add_filters(chooser: Gtk.FileChooser) -> None:
@@ -121,6 +122,21 @@ def confirm_discard(parent: Gtk.Window, name: str) -> str:
     return "cancel"
 
 
+def show_warning(parent: Gtk.Window, primary: str, secondary: str = "") -> None:
+    """Something worked, but not the way you probably wanted."""
+    dialog = Gtk.MessageDialog(
+        transient_for=parent,
+        modal=True,
+        message_type=Gtk.MessageType.WARNING,
+        buttons=Gtk.ButtonsType.CLOSE,
+        text=primary,
+    )
+    if secondary:
+        dialog.format_secondary_text(secondary)
+    dialog.run()
+    dialog.destroy()
+
+
 def show_error(parent: Gtk.Window, primary: str, secondary: str = "") -> None:
     dialog = Gtk.MessageDialog(
         transient_for=parent,
@@ -133,6 +149,47 @@ def show_error(parent: Gtk.Window, primary: str, secondary: str = "") -> None:
         dialog.format_secondary_text(secondary)
     dialog.run()
     dialog.destroy()
+
+
+def build_system_info_dialog(parent: Gtk.Window, report: str) -> Gtk.Dialog:
+    """The dialog itself, unrun, so it can be built without blocking."""
+    dialog = Gtk.Dialog(
+        title="System Information", transient_for=parent, modal=True
+    )
+    dialog.add_buttons("_Copy", Gtk.ResponseType.APPLY, "_Close", Gtk.ResponseType.CLOSE)
+    dialog.set_default_size(560, 460)
+
+    view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
+    view.set_left_margin(8)
+    view.set_right_margin(8)
+    # An error message or a list of formats is long; wrap it rather than make
+    # anyone scroll sideways to find out what went wrong.
+    view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+    view.get_buffer().set_text(report)
+
+    scroller = Gtk.ScrolledWindow()
+    scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroller.add(view)
+    scroller.set_vexpand(True)
+    dialog.get_content_area().add(scroller)
+    return dialog
+
+
+def show_system_info(parent: Gtk.Window, playback=None) -> None:
+    """The report from `diagnostics`, in something you can copy out of."""
+    report = system_report(playback)
+    dialog = build_system_info_dialog(parent, report)
+    dialog.show_all()
+    try:
+        while True:
+            response = dialog.run()
+            if response != Gtk.ResponseType.APPLY:
+                break
+            # Copy leaves the dialog up, so it can be read after copying.
+            clipboard = Gtk.Clipboard.get_default(dialog.get_display())
+            clipboard.set_text(report, -1)
+    finally:
+        dialog.destroy()
 
 
 def show_about(parent: Gtk.Window) -> None:

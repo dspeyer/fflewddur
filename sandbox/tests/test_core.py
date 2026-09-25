@@ -197,6 +197,75 @@ def test_white_keys_are_named_and_tuned():
     assert len(white_keys_between(261.62, 523.26)) == 8  # C4..C5 inclusive
 
 
+def test_format_time_rolls_over_instead_of_printing_sixty():
+    from fflewddur.core.util import format_time
+
+    R = 44100
+
+    def at(seconds, precision=1):
+        return format_time(int(round(seconds * R)), R, precision)
+
+    # One digit, always printed, so the field keeps its width.
+    assert at(0) == "0:00.0"
+    assert at(3.04) == "0:03.0"
+    assert at(59.94) == "0:59.9"
+    assert len(at(0)) == len(at(3.04)) == len(at(59.94))
+
+    # Rounding up to a whole minute has to carry, not print ":60".
+    assert at(59.95) == "1:00.0"
+    assert at(59.98) == "1:00.0"
+    assert at(119.97) == "2:00.0"
+    assert at(3599.98) == "1:00:00.0"
+    assert at(3599.9999, 3) == "1:00:00.000"
+    assert at(59.6, 0) == "1:00"
+
+    # Nothing in any field may read as sixty.
+    for tenths in range(0, 7200):
+        assert ":60" not in at(tenths / 10.0), tenths
+
+    assert at(-0.5) == "-0:00.5"
+    assert format_time(1000, 0) == "--"
+
+
+def test_nearest_note_names_the_closest_semitone():
+    from fflewddur.core.util import nearest_note
+
+    assert nearest_note(440.0) == "A4"
+    assert nearest_note(261.6256) == "C4"
+    assert nearest_note(466.16) == "A#4", "black keys get named too"
+    assert nearest_note(27.5) == "A0"
+    assert nearest_note(4186.01) == "C8"
+    # Rounds to the nearer of the two: the boundary is a quarter tone up.
+    assert nearest_note(452.0) == "A4"
+    assert nearest_note(454.0) == "A#4"
+    # Nothing sensible to say about silence.
+    assert nearest_note(0.0) == ""
+    assert nearest_note(-1.0) == ""
+
+
+def test_pitch_readout_says_how_far_off_it_is():
+    import numpy as np
+
+    from fflewddur.core.util import cents_off, describe_pitch
+
+    assert describe_pitch(440.0) == "A4 +0¢"
+    assert describe_pitch(440.0 * 2 ** (12 / 1200)) == "A4 +12¢"
+    assert describe_pitch(440.0 * 2 ** (-25 / 1200)) == "A4 −25¢"
+    assert describe_pitch(466.1638) == "A#4 +0¢"
+    # Either side of the changeover, the deviation flips sign.
+    assert describe_pitch(452.0).startswith("A4 +")
+    assert describe_pitch(454.0).startswith("A#4 −")
+    assert describe_pitch(0.0) == ""
+
+    # A minus sign, not a hyphen that could be read as part of the name.
+    assert "−" in describe_pitch(430.0) and "-" not in describe_pitch(430.0)
+
+    # Never further than half a semitone from the note it names.
+    sampled = np.exp(np.linspace(np.log(20.0), np.log(20000.0), 5000))
+    assert max(abs(cents_off(float(f))) for f in sampled) <= 50.0
+    assert cents_off(0.0) == 0.0
+
+
 def test_white_keys_handle_empty_and_silly_ranges():
     from fflewddur.core.util import white_keys_between
 

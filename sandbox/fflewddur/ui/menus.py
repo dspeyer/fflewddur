@@ -158,7 +158,13 @@ def build_menubar() -> Gio.Menu:
     menubar.append_submenu("Effe_cts", effects_menu)
 
     help_menu = Gio.Menu()
-    help_menu.append_section(None, _section(("_About", "app.about")))
+    help_menu.append_section(
+        None,
+        _section(
+            ("_System Information", "app.system-info"),
+            ("_About", "app.about"),
+        ),
+    )
     menubar.append_submenu("_Help", help_menu)
 
     return menubar
