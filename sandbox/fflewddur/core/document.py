@@ -221,6 +221,35 @@ class AudioDocument(GObject.GObject):
             self, ReplaceRegion(start, end, new_data, label, select_result)
         )
 
+    def mix_region(
+        self,
+        at: int,
+        incoming: np.ndarray,
+        label: str = "Paste: Combine",
+        select_result: bool = True,
+    ) -> None:
+        """Sum `incoming` into the buffer from `at`, both parts kept.
+
+        The file grows if the incoming audio runs past the end, so nothing is
+        thrown away.  Sums are not limited: two loud things added together
+        clip, the waveform marks it, and Normalize is the cure.
+        """
+        at = max(0, min(int(at), self.n_frames))
+        incoming = as_float_frames(incoming)
+        if not incoming.shape[0]:
+            return
+        if incoming.shape[1] != self.n_channels:
+            incoming = _match_channels(incoming, self.n_channels)
+
+        end = at + incoming.shape[0]
+        existing = self._samples[at:end]
+        if existing.shape[0] < incoming.shape[0]:
+            silence = np.zeros(
+                (incoming.shape[0] - existing.shape[0], self.n_channels), np.float32
+            )
+            existing = np.concatenate([existing, silence])
+        self.replace_region(at, end, existing + incoming, label, select_result)
+
     def apply_to_region(
         self,
         start: int,

@@ -15,7 +15,7 @@ from ..core.document import AudioDocument
 from ..core.midi import MidiError, read_midi
 from ..dsp.align import best_offset
 from ..dsp import EFFECTS_BY_ID
-from . import dialogs, menus
+from . import dialogs, icons, menus
 from .editor_view import EditorView
 
 #: Length of a default "Insert Silence", in seconds.
@@ -77,7 +77,14 @@ class MainWindow(Gtk.ApplicationWindow):
                 toolbar.insert(Gtk.SeparatorToolItem(), -1)
                 continue
             icon, tooltip, action = entry
-            button = Gtk.ToolButton(icon_name=icon, label=tooltip)
+            drawn = icons.image_for(icon)
+            if drawn is None:
+                button = Gtk.ToolButton(icon_name=icon, label=tooltip)
+            else:
+                # One of ours, composed over a themed icon.
+                drawn.show()
+                button = Gtk.ToolButton(label=tooltip)
+                button.set_icon_widget(drawn)
             button.set_tooltip_text(tooltip)
             button.set_action_name(action)
             toolbar.insert(button, -1)
@@ -117,7 +124,8 @@ class MainWindow(Gtk.ApplicationWindow):
             "redo": self._on_redo,
             "cut": self._on_cut,
             "copy": self._on_copy,
-            "paste": self._on_paste,
+            "paste-replace": self._on_paste_replace,
+            "paste-combine": self._on_paste_combine,
             "delete": self._on_delete,
             "trim": self._on_trim,
             "open-midi": self._on_open_midi,
@@ -165,7 +173,8 @@ class MainWindow(Gtk.ApplicationWindow):
             "redo": has_doc and doc.undo_stack.can_redo,
             "cut": has_selection,
             "copy": has_selection,
-            "paste": has_doc and not self.clipboard.is_empty,
+            "paste-replace": has_doc and not self.clipboard.is_empty,
+            "paste-combine": has_doc and not self.clipboard.is_empty,
             "delete": has_selection,
             "trim": has_selection,
             "insert-silence": has_doc,
@@ -370,14 +379,11 @@ class MainWindow(Gtk.ApplicationWindow):
         start, end = document.selection
         document.replace_region(start, end, _empty_like(document), "Cut")
 
-    def _on_paste(self, *_args) -> None:
-        editor = self.current_editor
-        if editor is None:
-            return
-        document = editor.document
+    def _clipboard_for(self, document):
+        """What to paste, having said so if the rate is wrong."""
         data = self.clipboard.get_for(document.samplerate)
         if data is None:
-            return
+            return None
         if not self.clipboard.rate_matches(document.samplerate):
             # Nothing resamples yet, so this changes the pitch of what is
             # pasted.  Worth interrupting for; it is not an everyday mistake.
@@ -388,11 +394,34 @@ class MainWindow(Gtk.ApplicationWindow):
                 f"this file is {document.samplerate} Hz, so what you paste will "
                 "play back at the wrong pitch until resampling lands.",
             )
+        return data
+
+    def _on_paste_replace(self, *_args) -> None:
+        """The clipboard takes the place of the selection, or of nothing."""
+        editor = self.current_editor
+        if editor is None:
+            return
+        document = editor.document
+        data = self._clipboard_for(document)
+        if data is None:
+            return
         if document.has_selection:
             start, end = document.selection
         else:
             start = end = document.cursor
-        document.replace_region(start, end, data, "Paste", select_result=True)
+        document.replace_region(start, end, data, "Paste: Replace", select_result=True)
+
+    def _on_paste_combine(self, *_args) -> None:
+        """The clipboard is added to what is already there, both audible."""
+        editor = self.current_editor
+        if editor is None:
+            return
+        document = editor.document
+        data = self._clipboard_for(document)
+        if data is None:
+            return
+        at = document.selection[0] if document.has_selection else document.cursor
+        document.mix_region(at, data, "Paste: Combine")
 
     def _on_delete(self, *_args) -> None:
         editor = self.current_editor

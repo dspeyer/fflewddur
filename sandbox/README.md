@@ -61,7 +61,12 @@ analysing sooner.
   stops, `p` pauses, Home and End jump to either end. Pause leaves the cursor
   under the playhead, so play carries on from there; stop leaves the cursor
   alone, so play repeats what you just heard.
-- Editing: cut / copy / paste / delete / trim / insert silence, all undoable.
+- Editing: cut / copy / delete / trim / insert silence, all undoable.
+- Two pastes. **Paste: Replace** (Ctrl+V) swaps the clipboard in for the
+  selection, or drops it in at the cursor. **Paste: Combine** (Ctrl+Shift+V)
+  adds it to what is already there from the selection start, so both are
+  audible; the file grows if the clipboard runs past the end, and sums are
+  left unlimited, so two loud things clip and Normalize is the cure.
 - Effects menu: gain, normalize, fades, reverse, invert, DC removal, silence.
 - Open and save anything libsndfile handles; dirty-state tracking and
   save-before-close prompts.
@@ -97,6 +102,7 @@ fflewddur/
     ruler.py        time ruler
     viewstate.py    shared zoom/scroll mapping between frames and pixels
     menus.py        menu model, toolbar layout, accelerators
+    icons.py        icons no theme ships, drawn over themed ones
     theme.py        every colour literal
 ```
 
@@ -143,7 +149,9 @@ powers of two rather than the allocation growing.
 - **A menu item or toolbar button**: add the action in `window.py`
   (`_create_actions`) and reference its name in `ui/menus.py`. Menu and toolbar
   share the action, so enabled state stays in sync in one place —
-  `_update_actions`.
+  `_update_actions`. A button needing an icon the theme lacks goes in
+  `ui/icons.py`, which draws a badge over a themed one and is used by name
+  like any other icon.
 
 ## Known placeholders
 

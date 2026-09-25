@@ -23,7 +23,8 @@ ACCELERATORS = {
     "win.redo": ["<Control><Shift>z", "<Control>y"],
     "win.cut": ["<Control>x"],
     "win.copy": ["<Control>c"],
-    "win.paste": ["<Control>v"],
+    "win.paste-replace": ["<Control>v"],
+    "win.paste-combine": ["<Control><Shift>v"],
     "win.delete": ["Delete"],
     "win.trim": ["<Control>t"],
     "win.select-all": ["<Control>a"],
@@ -53,7 +54,9 @@ TOOLBAR_ITEMS = (
     None,
     ("edit-cut", "Cut", "win.cut"),
     ("edit-copy", "Copy", "win.copy"),
-    ("edit-paste", "Paste", "win.paste"),
+    ("edit-paste", "Paste: Replace", "win.paste-replace"),
+    # Drawn by ui/icons.py: the paste icon with a plus badge.
+    ("edit-paste-combine", "Paste: Combine", "win.paste-combine"),
     None,
     ("media-skip-backward", "Rewind to Start", "win.go-start"),
     ("media-playback-start", "Play", "win.play"),
@@ -102,7 +105,8 @@ def build_menubar() -> Gio.Menu:
         _section(
             ("Cu_t", "win.cut"),
             ("_Copy", "win.copy"),
-            ("_Paste", "win.paste"),
+            ("_Paste: Replace", "win.paste-replace"),
+            ("Paste: Co_mbine", "win.paste-combine"),
             ("_Delete", "win.delete"),
         ),
     )

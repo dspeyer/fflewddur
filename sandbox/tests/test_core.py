@@ -145,6 +145,65 @@ def test_paste_selects_what_it_inserted():
     assert doc.selection == (0, 50)
 
 
+def test_combine_sums_instead_of_replacing():
+    doc = make_doc(frames=1000)
+    before = doc.samples.copy()
+    incoming = np.full((100, 2), 0.25, np.float32)
+
+    doc.mix_region(200, incoming, "Paste: Combine")
+    assert doc.n_frames == 1000, "mixing into the middle changes no lengths"
+    assert np.allclose(doc.samples[200:300], before[200:300] + 0.25, atol=1e-6)
+    assert np.array_equal(doc.samples[:200], before[:200]), "before is untouched"
+    assert np.array_equal(doc.samples[300:], before[300:]), "after is untouched"
+    assert doc.selection == (200, 300), "what was pasted ends up selected"
+
+    doc.undo()
+    assert np.array_equal(doc.samples, before)
+
+
+def test_combine_grows_the_file_when_it_has_to():
+    doc = make_doc(frames=1000)
+    before = doc.samples.copy()
+    incoming = np.full((300, 2), 0.1, np.float32)
+
+    doc.mix_region(900, incoming, "Paste: Combine")
+    assert doc.n_frames == 1200, "the tail that ran past the end was kept"
+    # Overlapping part is summed; the rest is the incoming audio over silence.
+    assert np.allclose(doc.samples[900:1000], before[900:1000] + 0.1, atol=1e-6)
+    assert np.allclose(doc.samples[1000:1200], 0.1, atol=1e-6)
+    doc.undo()
+    assert doc.n_frames == 1000 and np.array_equal(doc.samples, before)
+
+
+def test_combine_matches_channels_like_replace_does():
+    doc = make_doc(frames=500, channels=2)
+    before = doc.samples.copy()
+    doc.mix_region(0, np.full((50, 1), 0.2, np.float32))
+    assert np.allclose(doc.samples[:50], before[:50] + 0.2, atol=1e-6), "mono fanned out"
+
+
+def test_combine_is_not_limited_and_can_clip():
+    """Summing two loud things is allowed to go over; Normalize is the cure."""
+    doc = AudioDocument(np.full((10, 1), 0.8, np.float32), 44100, name="loud")
+    doc.mix_region(0, np.full((10, 1), 0.8, np.float32))
+    assert float(doc.samples.max()) > 1.0
+
+
+def test_combine_at_the_very_end_is_an_append():
+    doc = make_doc(frames=100)
+    doc.mix_region(doc.n_frames, np.full((20, 2), 0.3, np.float32))
+    assert doc.n_frames == 120
+    assert np.allclose(doc.samples[100:], 0.3, atol=1e-6)
+
+
+def test_combine_does_nothing_with_nothing():
+    doc = make_doc(frames=100)
+    before = doc.samples.copy()
+    doc.mix_region(50, np.zeros((0, 2), np.float32))
+    assert np.array_equal(doc.samples, before)
+    assert not doc.undo_stack.can_undo, "an empty paste is not an edit"
+
+
 def test_peaks_rebuilt_after_edit():
     doc = make_doc(frames=100_000)
     before = doc.peaks

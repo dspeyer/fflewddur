@@ -76,11 +76,15 @@ class ReplaceRegion(Command):
         )
 
         stop = self.start + len(self.new_data)
-        if not self.changes_length:
-            self._restore_edit_state(doc)
-        elif self.select_result:
+        if self.select_result:
+            # Asked for the result to be selected, so select it — a paste that
+            # happens to be the same length as what it landed on is still a
+            # paste, and should look like one.
             doc.set_selection(self.start, stop)
             doc.cursor = stop
+        elif not self.changes_length:
+            # An effect applied in place: leave the user's selection alone.
+            self._restore_edit_state(doc)
         else:
             doc.clear_selection()
             doc.cursor = self.start
