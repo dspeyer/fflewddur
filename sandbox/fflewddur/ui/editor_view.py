@@ -50,6 +50,7 @@ class EditorView(Gtk.Box):
         self.view = ViewState(document)
         self.overlay = None
         self.overlay_visible = True
+        self.overlay_offset = 0.0
 
         self.ruler = TimeRuler(document, self.view)
         self.waveform = WaveformView(document, self.view, playback)
@@ -67,6 +68,7 @@ class EditorView(Gtk.Box):
             document.connect(signal, lambda *_: self._refresh_info())
         for canvas in (self.waveform, self.spectrogram):
             canvas.connect("position-hovered", self._on_hover)
+        self.spectrogram.connect("overlay-offset-changed", self._on_overlay_dragged)
         playback.connect("position-changed", self._on_playback_position)
         self._refresh_info()
         self.show_all()
@@ -180,16 +182,26 @@ class EditorView(Gtk.Box):
         """Show `overlay` over the spectrogram, or None to close it."""
         self.overlay = overlay
         self.overlay_visible = overlay is not None
+        self.overlay_offset = 0.0
         self._apply_overlay()
 
     def set_overlay_visible(self, visible: bool) -> None:
         self.overlay_visible = bool(visible)
         self._apply_overlay()
 
+    def set_overlay_offset(self, seconds: float) -> None:
+        """Slide the overlay in time, in seconds."""
+        self.overlay_offset = float(seconds)
+        self.spectrogram.set_overlay_offset(self.overlay_offset)
+        self.emit("overlay-changed")
+
     def _apply_overlay(self) -> None:
         showing = self.overlay if self.overlay_visible else None
-        self.spectrogram.set_overlay(showing)
+        self.spectrogram.set_overlay(showing, self.overlay_offset)
         self.emit("overlay-changed")
+
+    def _on_overlay_dragged(self, _spectrogram, seconds: float) -> None:
+        self.set_overlay_offset(seconds)
 
     # ------------------------------------------------------------------
     # Waveform

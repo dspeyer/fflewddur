@@ -17,7 +17,7 @@ import threading
 
 import cairo
 import numpy as np
-from gi.repository import GLib
+from gi.repository import GLib, GObject
 
 from ..core.util import A4_HZ, A4_MIDI, format_hz, white_keys_between
 from ..dsp.spectrogram import FOI_MIN_OCTAVES, SpectrogramAnalyzer, SpectrogramCache
@@ -40,6 +40,9 @@ _GRIP_HEIGHT = 9
 _NOTE_TICK_PX = 5
 _NOTE_LABEL_PX = 7
 
+#: How close the pointer must come to a note bar to take hold of it.
+_OVERLAY_GRAB_PX = 4
+
 #: Half of a quarter tone: an overlaid note reaches this far either side of
 #: its own pitch, so the bar is a quarter tone thick.
 _QUARTER_TONE = 2.0 ** (1.0 / 48.0)
@@ -51,6 +54,15 @@ class SpectrogramView(TimelineCanvas):
     """FFT spectrogram with a log-frequency axis."""
 
     __gtype_name__ = "FflewddurSpectrogramView"
+
+    __gsignals__ = {
+        # The overlay was dragged to a new offset, in seconds.
+        "overlay-offset-changed": (
+            GObject.SignalFlags.RUN_FIRST,
+            None,
+            (GObject.TYPE_DOUBLE,),
+        ),
+    }
 
     #: 48 px/octave is the whole point; never stretch to fill.
     expands_vertically = False
@@ -67,6 +79,9 @@ class SpectrogramView(TimelineCanvas):
         self._foi_drag: int | None = None  # 0 = lower handle, 1 = upper
         self._foi = self.analyzer.foi
         self._overlay = None
+        self._overlay_offset = 0.0
+        self._offset_drag: tuple[float, float] | None = None
+        self._drag_x = 0.0
         super().__init__(document, view_state, playback)
 
         document.connect("data-changed", lambda *_: self.invalidate_analysis())
@@ -88,25 +103,62 @@ class SpectrogramView(TimelineCanvas):
     # MIDI overlay
     # ------------------------------------------------------------------
 
-    def set_overlay(self, overlay) -> None:
+    def set_overlay(self, overlay, offset: float = 0.0) -> None:
         """Notes to draw over the analysis, or None for nothing."""
         self._overlay = overlay
+        self._overlay_offset = float(offset)
+        self._offset_drag = None
         self.queue_draw()
+
+    def set_overlay_offset(self, seconds: float) -> None:
+        self._overlay_offset = float(seconds)
+        self.queue_draw()
+
+    @property
+    def overlay_offset(self) -> float:
+        """Seconds the overlay is shifted by, following the drag in progress."""
+        if self._offset_drag is None:
+            return self._overlay_offset
+        grabbed_at, original = self._offset_drag
+        moved = (self._drag_x - grabbed_at) * self.view.frames_per_pixel
+        return original + moved / self.document.samplerate
+
+    def _overlay_note_at(self, x: float, y: float) -> bool:
+        """Is the pointer on one of the drawn note bars?"""
+        if self._overlay is None or not len(self._overlay):
+            return False
+        top, height = self.lane_geometry(y)
+        if height <= 0:
+            return False
+        rate = self.document.samplerate
+        when = self.view.x_to_frame(x) / rate - self.overlay_offset
+        notes = self._overlay.notes
+        covering = (notes[:, 0] <= when) & (notes[:, 1] >= when)
+        if not covering.any():
+            return False
+        frequencies = A4_HZ * 2.0 ** ((notes[covering, 2] - A4_MIDI) / 12.0)
+        rows = self.analyzer.row_of_frequency(frequencies)
+        centres = top + height - rows * height / self.analyzer.n_rows
+        return bool(np.any(np.abs(centres - y) <= _OVERLAY_GRAB_PX))
 
     def _draw_overlay(self, cr, top: float, height: float, width: int) -> None:
         """Each note as a bar: its span in time, a quarter tone in pitch."""
         if self._overlay is None or not len(self._overlay):
             return
         rate = self.document.samplerate
-        notes = self._overlay.between(self.view.start / rate, self.view.end / rate)
+        offset = self.overlay_offset
+        notes = self._overlay.between(
+            self.view.start / rate - offset, self.view.end / rate - offset
+        )
         if not len(notes):
             return
 
-        set_source(cr, PALETTE.midi_note)
+        dragging = self._offset_drag is not None
+        set_source(cr, PALETTE.midi_note_dragged if dragging else PALETTE.midi_note)
         for start, end, number in notes:
             frequency = A4_HZ * 2.0 ** ((number - A4_MIDI) / 12.0)
-            x0 = self.view.frame_to_x(start * rate)
-            x1 = self.view.frame_to_x(end * rate)
+            x0 = self.view.frame_to_x((start + offset) * rate)
+            x1 = self.view.frame_to_x((end + offset) * rate)
             # A quarter tone thick: an eighth either side of the pitch.
             y0 = self._y_of(frequency * _QUARTER_TONE, top, height)
             y1 = self._y_of(frequency / _QUARTER_TONE, top, height)
@@ -116,6 +168,7 @@ class SpectrogramView(TimelineCanvas):
                 x0, max(y0, top), max(x1 - x0, 1.0), max(y1 - y0, 1.0)
             )
         cr.fill()
+
 
     # ------------------------------------------------------------------
     # Band of interest
@@ -191,6 +244,11 @@ class SpectrogramView(TimelineCanvas):
     def analysis_ready(self) -> bool:
         """False while the lane is still showing the progress text."""
         return self._cache is not None
+
+    @property
+    def analysis(self):
+        """The finished :class:`SpectrogramCache`, or None while it builds."""
+        return self._cache
 
     def invalidate_analysis(self) -> None:
         """Drop the cache and, if anyone is looking, start rebuilding it."""
@@ -302,14 +360,34 @@ class SpectrogramView(TimelineCanvas):
                 self._foi_drag = handle
                 self.grab_focus()
                 return True
+            if self._overlay_note_at(event.x, event.y):
+                # Taking hold of the notes slides them in time; the selection
+                # is still there for every other pixel of the canvas.
+                self._drag_x = event.x
+                self._offset_drag = (event.x, self._overlay_offset)
+                self.grab_focus()
+                self.queue_draw()
+                return True
         return TimelineCanvas.do_button_press_event(self, event)
 
     def do_motion_notify_event(self, event):
         if self._foi_drag is not None:
             self._drag_to(event.y)
             return True
+        if self._offset_drag is not None:
+            self._drag_x = event.x
+            self.queue_draw()
+            return True
         if self._handle_at(event.y) is not None:
             self._set_cursor_name("ns-resize")
+            self.emit(
+                "position-hovered",
+                self.view.x_to_frame(event.x),
+                self.frequency_under(event.y),
+            )
+            return True
+        if self._overlay_note_at(event.x, event.y):
+            self._set_cursor_name("grab")
             self.emit(
                 "position-hovered",
                 self.view.x_to_frame(event.x),
@@ -322,6 +400,13 @@ class SpectrogramView(TimelineCanvas):
         if self._foi_drag is not None and event.button == 1:
             self._foi_drag = None
             self.set_foi(*self._foi)
+            return True
+        if self._offset_drag is not None and event.button == 1:
+            self._drag_x = event.x
+            offset = self.overlay_offset
+            self._offset_drag = None
+            self.set_overlay_offset(offset)
+            self.emit("overlay-offset-changed", offset)
             return True
         return TimelineCanvas.do_button_release_event(self, event)
 

@@ -11,6 +11,7 @@ from .. import APP_NAME
 from ..core import audio_io
 from ..core.document import AudioDocument
 from ..core.midi import MidiError, read_midi
+from ..dsp.align import best_offset
 from ..dsp import EFFECTS_BY_ID
 from . import dialogs, menus
 from .editor_view import EditorView
@@ -125,6 +126,10 @@ class MainWindow(Gtk.ApplicationWindow):
         self.midi_label.set_ellipsize(3)  # Pango.EllipsizeMode.END
         self.midi_label.set_max_width_chars(22)
         self.midi_label.get_style_context().add_class("dim-label")
+        # Its own label, so a long filename ellipsizes without taking the
+        # offset with it.
+        self.midi_offset_label = Gtk.Label(xalign=1.0)
+        self.midi_offset_label.get_style_context().add_class("dim-label")
 
         self.midi_toggle = Gtk.ToggleButton(
             relief=Gtk.ReliefStyle.NONE, focus_on_click=False
@@ -137,12 +142,24 @@ class MainWindow(Gtk.ApplicationWindow):
         self.midi_toggle.add(self.midi_eye)
         self.midi_toggle.connect("toggled", self._on_midi_toggled)
 
+        # Wired to the action, so it greys itself out when there is no
+        # selection to search in.
+        self.midi_snap = Gtk.Button(
+            label="Snap", relief=Gtk.ReliefStyle.NONE, focus_on_click=False
+        )
+        self.midi_snap.set_tooltip_text(
+            "Shift the overlay to fit the notes to the audio, within the selection"
+        )
+        self.midi_snap.set_action_name("win.snap-midi")
+
         close = Gtk.Button(relief=Gtk.ReliefStyle.NONE, focus_on_click=False)
         close.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
         close.set_tooltip_text("Close the overlay")
         close.connect("clicked", lambda *_: self._with_editor(EditorView.set_overlay, None))
 
         self.midi_box.pack_start(self.midi_label, False, False, 0)
+        self.midi_box.pack_start(self.midi_snap, False, False, 0)
+        self.midi_box.pack_start(self.midi_offset_label, False, False, 0)
         self.midi_box.pack_start(self.midi_toggle, False, False, 0)
         self.midi_box.pack_start(close, False, False, 0)
         # Nothing to show until a file is loaded.
@@ -161,7 +178,11 @@ class MainWindow(Gtk.ApplicationWindow):
         for child in self.midi_box.get_children():
             child.show_all()
         self.midi_box.show()
+        offset = editor.overlay_offset
         self.midi_label.set_text(overlay.name)
+        self.midi_offset_label.set_text(
+            f"{offset:+.2f} s" if abs(offset) >= 0.005 else ""
+        )
         self.midi_label.set_tooltip_text(
             f"{overlay.path} — {len(overlay)} notes" if overlay.path else overlay.name
         )
@@ -215,6 +236,7 @@ class MainWindow(Gtk.ApplicationWindow):
             "delete": self._on_delete,
             "trim": self._on_trim,
             "open-midi": self._on_open_midi,
+            "snap-midi": self._on_snap_midi,
             "insert-silence": self._on_insert_silence,
             "select-all": self._on_select_all,
             "select-none": self._on_select_none,
@@ -276,6 +298,8 @@ class MainWindow(Gtk.ApplicationWindow):
             "effect": has_audio,
             "show-waveform": has_doc,
             "open-midi": has_doc,
+            # Nothing to search without a selection to search inside.
+            "snap-midi": has_selection and editor is not None and editor.overlay,
         }
         for name, is_enabled in enabled.items():
             action = self.lookup_action(name)
@@ -555,6 +579,44 @@ class MainWindow(Gtk.ApplicationWindow):
             self.set_status(f"{overlay.name} holds no notes")
         else:
             self.set_status(f"Overlaid {len(overlay)} notes from {overlay.name}")
+
+    def _on_snap_midi(self, *_args) -> None:
+        editor = self.current_editor
+        if editor is None or editor.overlay is None:
+            return
+        if not editor.document.has_selection:
+            return
+        cache = editor.spectrogram.analysis
+        if cache is None:
+            self.set_status("Still analysing — try again in a moment")
+            return
+
+        start, end = editor.document.selection
+        # A quarter note is as far as anything is allowed to move: further and
+        # a convincing fit is probably the wrong beat.
+        limit = editor.overlay.seconds_per_quarter
+        alignment = best_offset(
+            cache,
+            editor.overlay,
+            editor.document.samplerate,
+            start,
+            end,
+            editor.overlay_offset,
+            limit,
+        )
+        if alignment is None:
+            self.set_status("Nothing in the selection to snap to")
+            return
+
+        moved = alignment.offset - editor.overlay_offset
+        editor.set_overlay_offset(alignment.offset)
+        if abs(moved) < 1e-9:
+            self.set_status("Already the best fit within a quarter note")
+        else:
+            self.set_status(
+                f"Snapped {moved:+.3f} s, to {alignment.offset:+.3f} s "
+                f"(searched ±{limit:.2f} s)"
+            )
 
     def _on_overlay_changed(self, editor) -> None:
         if editor is self.current_editor:

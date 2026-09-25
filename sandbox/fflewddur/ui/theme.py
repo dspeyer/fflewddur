@@ -47,8 +47,11 @@ class Palette:
 
     label: Color = rgba("#6e7d8c")
 
-    #: Overlaid MIDI notes: translucent enough to read the analysis through.
+    #: Overlaid MIDI notes: translucent enough to read the analysis through,
+    #: and fainter still while they are being dragged, so what is underneath
+    #: stays visible to line them up against.
     midi_note: Color = rgba("#ffffff", 0.38)
+    midi_note_dragged: Color = rgba("#ffffff", 0.17)
 
     #: Note names on the frequency axis, inside the band of interest.
     note_text: Color = rgba("#b9c6d4")

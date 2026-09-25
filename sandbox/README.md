@@ -39,6 +39,14 @@ analysing sooner.
   the notes of a MIDI file drawn over the analysis as translucent bars, each a
   quarter tone thick, so they magnify with the band of interest. The status bar
   names the file and offers show/hide and close.
+- Lining the overlay up: take hold of any note bar and drag sideways. The notes
+  follow the pointer at a lower opacity, so you can see what is underneath
+  while you aim; letting go commits, and the status bar shows the offset.
+- Snap: select the passage to fit and press Snap, which searches for the offset
+  where the notes cover the most energy and the least silence. It looks only
+  inside the selection — with nothing selected the button is greyed — and will
+  not move the overlay by more than one quarter note at the file's opening
+  tempo, since a better-looking fit a whole beat away is usually the wrong beat.
 - Waveform (View ▸ Show Waveform, Ctrl+Shift+W, off by default) — a strip above
   the spectrogram on a drag-to-resize split: one lane per channel, min/max
   envelope, per-sample view when you zoom past 1:1, clipping markers. Both
@@ -71,6 +79,7 @@ fflewddur/
   dsp/
     effects.py      effects + the registry the Effects menu is built from
     spectrogram.py  decimation pyramid + constant-Q analysis, pure numpy
+    align.py        fitting a MIDI overlay to the analysis by shifting it
   ui/
     window.py       menu bar, toolbar, notebook, actions, status bar
     editor_view.py  one tab: ruler + canvases + scrollbar + info strip
@@ -148,6 +157,7 @@ powers of two rather than the allocation growing.
 python3 tests/test_core.py          # document, undo, peaks, file I/O
 python3 tests/test_spectrogram.py   # decimation pyramid and analysis
 python3 tests/test_midi.py          # the MIDI reader
+python3 tests/test_align.py         # auto-snap, on synthesised performances
 # or: pytest tests/
 ```
 
