@@ -39,6 +39,8 @@ ACCELERATORS = {
     "win.zoom-fit": ["<Control>0"],
     "win.zoom-selection": ["<Control>e"],
     "win.show-waveform": ["<Control><Shift>w"],
+    "win.transpose-numeric": ["<Control>u"],
+    "win.transpose-drag": ["<Control><Shift>u"],
 }
 
 
@@ -137,8 +139,8 @@ def build_menubar() -> Gio.Menu:
     view_menu.append_section(None, _section(("Show _Waveform", "win.show-waveform")))
     menubar.append_submenu("_View", view_menu)
 
-    transport_menu = Gio.Menu()
-    transport_menu.append_section(
+    playback_menu = Gio.Menu()
+    playback_menu.append_section(
         None,
         _section(
             ("_Play/Stop", "win.play"),
@@ -146,20 +148,36 @@ def build_menubar() -> Gio.Menu:
             ("_Stop", "win.stop"),
         ),
     )
-    transport_menu.append_section(
+    playback_menu.append_section(
         None,
         _section(("Go to _Start", "win.go-start"), ("Go to _End", "win.go-end")),
     )
-    menubar.append_submenu("_Transport", transport_menu)
+    menubar.append_submenu("_Playback", playback_menu)
 
-    effects_menu = Gio.Menu()
+    # "Effects" would be a second E after Edit, and hiding its mnemonic
+    # mid-word ("Effe_cts") is not something anyone would guess.
+    modify_menu = Gio.Menu()
     for effect in EFFECTS:
         item = Gio.MenuItem.new(
             effect.label + ("…" if effect.has_settings else ""), None
         )
         item.set_action_and_target_value("win.effect", GLib.Variant("s", effect.id))
-        effects_menu.append_item(item)
-    menubar.append_submenu("Effe_cts", effects_menu)
+        modify_menu.append_item(item)
+    menubar.append_submenu("_Modify", modify_menu)
+
+    transpose_menu = Gio.Menu()
+    # The drag one is stateful, so GTK gives it a check mark.
+    transpose_menu.append_section(
+        None, _section(("By _Dragging", "win.transpose-drag"))
+    )
+    transpose_menu.append_section(
+        None,
+        _section(
+            ("_Numeric…", "win.transpose-numeric"),
+            ("_Snap to Tuning", "win.transpose-snap"),
+        ),
+    )
+    menubar.append_submenu("_Transpose", transpose_menu)
 
     help_menu = Gio.Menu()
     help_menu.append_section(

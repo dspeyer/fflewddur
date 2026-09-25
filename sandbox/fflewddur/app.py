@@ -77,6 +77,11 @@ class FflewddurApplication(Gtk.Application):
 
     def do_shutdown(self):
         self.playback.stop()
+        if self.window is not None:
+            # Every way out comes through here, including closing the last
+            # window.  Analysis left running into interpreter teardown takes
+            # numpy down with it and aborts the process.
+            self.window.stop_background_work()
         Gtk.Application.do_shutdown(self)
 
     def _ensure_window(self) -> MainWindow:

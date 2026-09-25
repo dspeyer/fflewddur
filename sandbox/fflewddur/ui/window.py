@@ -14,6 +14,8 @@ from ..core import audio_io
 from ..core.document import AudioDocument
 from ..core.midi import MidiError, read_midi
 from ..dsp.align import best_offset
+from ..dsp.pitch import pitch_shift
+from ..dsp.tuning import estimate_offset
 from ..dsp import EFFECTS_BY_ID
 from . import dialogs, icons, menus
 from .editor_view import EditorView
@@ -37,6 +39,9 @@ class MainWindow(Gtk.ApplicationWindow):
         # new tab opens the way the last one looked.  The spectrogram is not
         # optional: it is what the editor shows.
         self._waveform_visible = False
+        # Transposing by dragging is a mode, and window-wide like the
+        # waveform toggle, so tabs behave the same way.
+        self._transpose_dragging = False
 
         self._build_ui()
         self._create_actions()
@@ -48,6 +53,11 @@ class MainWindow(Gtk.ApplicationWindow):
     def _on_delete_event(self, *_args) -> bool:
         # Returning True keeps the window open; the user cancelled a save.
         return not self.close_all_editors()
+
+    def stop_background_work(self) -> None:
+        """Let go of any analysis still running, before the process exits."""
+        for editor in self.editors:
+            editor.spectrogram.cancel_analysis()
 
     # ------------------------------------------------------------------
     # Construction
@@ -128,6 +138,8 @@ class MainWindow(Gtk.ApplicationWindow):
             "paste-combine": self._on_paste_combine,
             "delete": self._on_delete,
             "trim": self._on_trim,
+            "transpose-numeric": self._on_transpose_numeric,
+            "transpose-snap": self._on_transpose_snap,
             "open-midi": self._on_open_midi,
             "snap-midi": self._on_snap_midi,
             "insert-silence": self._on_insert_silence,
@@ -157,6 +169,12 @@ class MainWindow(Gtk.ApplicationWindow):
         )
         waveform_action.connect("change-state", self._on_show_waveform)
         self.add_action(waveform_action)
+
+        drag_action = Gio.SimpleAction.new_stateful(
+            "transpose-drag", None, GLib.Variant("b", False)
+        )
+        drag_action.connect("change-state", self._on_transpose_drag_mode)
+        self.add_action(drag_action)
 
     def _update_actions(self) -> None:
         editor = self.current_editor
@@ -192,6 +210,9 @@ class MainWindow(Gtk.ApplicationWindow):
             "effect": has_audio,
             "show-waveform": has_doc,
             "open-midi": has_doc,
+            "transpose-drag": has_audio,
+            "transpose-numeric": has_audio,
+            "transpose-snap": has_audio,
             # Nothing to search without a selection to search inside.
             "snap-midi": has_selection and editor is not None and editor.overlay,
         }
@@ -235,6 +256,8 @@ class MainWindow(Gtk.ApplicationWindow):
         self._update_placeholder()
 
         editor.connect("overlay-changed", self._on_overlay_changed)
+        editor.spectrogram.connect("transpose-requested", self._on_transpose_dragged)
+        editor.spectrogram.set_transpose_mode(self._transpose_dragging)
         document.connect("state-changed", lambda *_: self._on_document_state(editor))
         document.connect("selection-changed", lambda *_: self._update_actions())
         document.connect("data-changed", lambda *_: self._update_actions())
@@ -473,6 +496,61 @@ class MainWindow(Gtk.ApplicationWindow):
         document.apply_to_region(start, end, effect.fn, effect.label)
 
     # ------------------------------------------------------------------
+    # Transposing
+    # ------------------------------------------------------------------
+
+    def _apply_transpose(self, semitones: float, label: str) -> None:
+        """One undoable pitch shift over the selection, or the whole file."""
+        editor = self.current_editor
+        if editor is None or abs(semitones) < 1e-9:
+            return
+        document = editor.document
+        start, end = document.selection_or_all()
+        document.apply_to_region(
+            start, end, lambda audio, rate: pitch_shift(audio, rate, semitones), label
+        )
+
+    def _on_transpose_drag_mode(self, action, state) -> None:
+        action.set_state(state)
+        self._transpose_dragging = state.get_boolean()
+        for editor in self.editors:
+            editor.spectrogram.set_transpose_mode(self._transpose_dragging)
+
+    def _on_transpose_dragged(self, _spectrogram, semitones: float) -> None:
+        if abs(semitones) < 1e-9:
+            return  # let go where it started; the mode stays on for another go
+        self._apply_transpose(semitones, "Transpose")
+        # One transpose per arming: the next thing wanted is almost always a
+        # different selection, and that needs the drag back for selecting.
+        self.change_action_state("transpose-drag", GLib.Variant("b", False))
+
+    def _on_transpose_numeric(self, *_args) -> None:
+        editor = self.current_editor
+        if editor is None:
+            return
+        semitones = dialogs.choose_transpose(self)
+        if semitones:
+            self._apply_transpose(semitones, "Transpose")
+
+    def _on_transpose_snap(self, *_args) -> None:
+        editor = self.current_editor
+        if editor is None:
+            return
+        document = editor.document
+        start, end = document.selection_or_all()
+        estimate = estimate_offset(document.region(start, end), document.samplerate)
+        if not estimate.is_confident:
+            dialogs.show_warning(
+                self,
+                "Could not make out a tuning",
+                "The partials here do not agree on one — try a passage with "
+                "clearer sustained notes, or transpose by hand.",
+            )
+            return
+        if dialogs.confirm_tuning_snap(self, estimate):
+            self._apply_transpose(-estimate.cents / 100.0, "Transpose: Snap to Tuning")
+
+    # ------------------------------------------------------------------
     # MIDI overlay
     # ------------------------------------------------------------------
 
@@ -532,7 +610,7 @@ class MainWindow(Gtk.ApplicationWindow):
             editor.set_waveform_visible(self._waveform_visible)
 
     # ------------------------------------------------------------------
-    # Transport
+    # Playback
     # ------------------------------------------------------------------
 
     def _on_play(self, *_args) -> None:

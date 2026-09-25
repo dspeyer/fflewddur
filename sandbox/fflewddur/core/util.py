@@ -96,6 +96,18 @@ def white_keys_between(low: float, high: float) -> list[tuple[float, str]]:
     return notes
 
 
+def format_shift(semitones: float) -> str:
+    """A transposition as musicians count it: "+2 st 40¢", "−13¢"."""
+    cents = int(round(semitones * 100))
+    sign = "+" if cents >= 0 else "−"
+    whole, rest = divmod(abs(cents), 100)
+    if whole and rest:
+        return f"{sign}{whole} st {rest}¢"
+    if whole:
+        return f"{sign}{whole} st"
+    return f"{sign}{rest}¢"
+
+
 def db_to_linear(db: float) -> float:
     return float(10.0 ** (db / 20.0))
 

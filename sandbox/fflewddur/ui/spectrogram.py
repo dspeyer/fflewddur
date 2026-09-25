@@ -13,13 +13,20 @@ thread, and the lane says so while it works.
 
 from __future__ import annotations
 
+import math
 import threading
 
 import cairo
 import numpy as np
 from gi.repository import GLib, GObject
 
-from ..core.util import A4_HZ, A4_MIDI, format_hz, white_keys_between
+from ..core.util import (
+    A4_HZ,
+    A4_MIDI,
+    format_hz,
+    format_shift,
+    white_keys_between,
+)
 from ..dsp.spectrogram import FOI_MIN_OCTAVES, SpectrogramAnalyzer, SpectrogramCache
 from .canvas import TimelineCanvas
 from .colormap import intensity_to_cairo_rgb24
@@ -62,6 +69,12 @@ class SpectrogramView(TimelineCanvas):
             None,
             (GObject.TYPE_DOUBLE,),
         ),
+        # A transpose was dragged out and let go of, in semitones.
+        "transpose-requested": (
+            GObject.SignalFlags.RUN_FIRST,
+            None,
+            (GObject.TYPE_DOUBLE,),
+        ),
     }
 
     #: 48 px/octave is the whole point; never stretch to fill.
@@ -80,11 +93,19 @@ class SpectrogramView(TimelineCanvas):
         self._foi = self.analyzer.foi
         self._overlay = None
         self._overlay_offset = 0.0
+        self._transpose_mode = False
+        #: (lane top, lane height, row) of wherever the drag took hold.
+        self._transpose_from: tuple[float, float, float] | None = None
+        self._transpose_preview = 0.0  # semitones, while the button is down
         self._offset_drag: tuple[float, float] | None = None
         self._drag_x = 0.0
+        self._worker: threading.Thread | None = None
         super().__init__(document, view_state, playback)
 
         document.connect("data-changed", lambda *_: self.invalidate_analysis())
+        # A build still running when the interpreter tears down takes numpy
+        # with it and aborts the process, so it is stopped on the way out.
+        self.connect("destroy", lambda *_: self.cancel_analysis())
 
     # ------------------------------------------------------------------
     # Geometry
@@ -169,6 +190,100 @@ class SpectrogramView(TimelineCanvas):
             )
         cr.fill()
 
+
+    # ------------------------------------------------------------------
+    # Transposing by dragging
+    # ------------------------------------------------------------------
+
+    def set_transpose_mode(self, enabled: bool) -> None:
+        """While on, dragging the image transposes instead of selecting."""
+        self._transpose_mode = bool(enabled)
+        self._transpose_from = None
+        self._transpose_preview = 0.0
+        self.queue_draw()
+
+    @property
+    def transpose_preview(self) -> float:
+        """Semitones the drag is currently proposing; 0 when not dragging."""
+        return self._transpose_preview
+
+    def _row_from_anchor(self, y: float) -> float:
+        """Row at `y`, measured in the lane the drag started in.
+
+        Not `lane_geometry`: that asks which lane `y` is in now, and each
+        lane restarts the axis at the top, so a drag crossing into the next
+        one would jump.  The formula extrapolates past either end quite
+        happily, which is what a drag off the edge of a lane should do.
+        """
+        top, height, _ = self._transpose_from
+        return (top + height - y) * self.analyzer.n_rows / height
+
+    def _transpose_to(self, y: float) -> None:
+        """Move the proposed shift with the pointer, and the picture with it.
+
+        The rate is the axis's own: a pixel is worth whatever a pixel is
+        worth there, which is four times finer inside the band of interest
+        than outside it.  A drag crossing the boundary picks up both rates,
+        because both ends are converted to pitch before being subtracted —
+        the arithmetic integrates without being asked to.
+        """
+        if self._transpose_from is None:
+            return
+        _, _, anchor_row = self._transpose_from
+        frequency_of_row = self.analyzer.frequency_of_row
+        semitones = 12.0 * math.log2(
+            frequency_of_row(self._row_from_anchor(y)) / frequency_of_row(anchor_row)
+        )
+        self._transpose_preview = max(-24.0, min(24.0, semitones))
+        self.queue_draw()
+
+    def _selected_columns(self, width: int):
+        """Which pixel columns the selection covers, or None for all of them."""
+        selection = self.document.selection
+        if selection is None:
+            return None  # no selection means the edit takes the whole file
+        start, end = selection
+        frames = self.view.start + np.arange(width) * self.view.frames_per_pixel
+        return (frames >= start) & (frames < end)
+
+    def _preview_rows(self, intensity: np.ndarray, columns=None) -> np.ndarray:
+        """The analysis as it would look transposed, row by row.
+
+        Not a slide of the image: the axis is denser inside the band of
+        interest, so the same interval is a different number of rows in
+        different places.  Each destination row fetches the pitch that would
+        land on it.
+
+        Only `columns` move — the ones the edit would actually touch.  The
+        rest of the song stays where it is, to line the moving part up
+        against.
+        """
+        analyzer = self.analyzer
+        rows = np.arange(analyzer.n_rows)
+        ratio = 2.0 ** (self._transpose_preview / 12.0)
+        source = analyzer.row_of_frequency(analyzer.frequency_of_row(rows) / ratio)
+        index = np.clip(np.round(source).astype(np.intp), 0, analyzer.n_rows - 1)
+        shifted = intensity[index]
+        # Rows fed from outside the analysed range have nothing to show.
+        shifted[(source < 0) | (source > analyzer.n_rows - 1)] = 0
+        if columns is None:
+            return shifted
+        out = intensity.copy()
+        out[:, columns] = shifted[:, columns]
+        return out
+
+    def _draw_transpose_readout(self, cr, top: float, width: int) -> None:
+        text = f"Transpose {format_shift(self._transpose_preview)}"
+        cr.select_font_face("sans")
+        cr.set_font_size(13)
+        extents = cr.text_extents(text)
+        x = (width - extents.width) / 2
+        set_source(cr, PALETTE.canvas)
+        cr.rectangle(x - 8, top + 6, extents.width + 16, 22)
+        cr.fill()
+        set_source(cr, PALETTE.transpose_readout)
+        cr.move_to(x, top + 22)
+        cr.show_text(text)
 
     # ------------------------------------------------------------------
     # Band of interest
@@ -293,7 +408,16 @@ class SpectrogramView(TimelineCanvas):
             )
             GLib.idle_add(self._on_built, generation, cache)
 
-        threading.Thread(target=work, daemon=True, name="spectrogram").start()
+        self._worker = threading.Thread(target=work, daemon=True, name="spectrogram")
+        self._worker.start()
+
+    def cancel_analysis(self, timeout: float = 2.0) -> None:
+        """Stop any build in flight and wait briefly for it to notice."""
+        self._generation += 1  # the worker checks this between bands
+        self._building = False
+        worker, self._worker = self._worker, None
+        if worker is not None and worker.is_alive():
+            worker.join(timeout)
 
     def _on_progress(self, generation: int, fraction: float) -> bool:
         if generation == self._generation:
@@ -321,7 +445,16 @@ class SpectrogramView(TimelineCanvas):
     def prepare_frame(self, width: int, lane_height: float) -> None:
         if self._cache is None:
             return
-        key = (self._cache.revision, self.view.start, self.view.frames_per_pixel, width)
+        key = (
+            self._cache.revision,
+            self.view.start,
+            self.view.frames_per_pixel,
+            width,
+            round(self._transpose_preview, 4),
+            # Only matters while previewing, and re-rendering on every
+            # selection change the rest of the time would be waste.
+            self.document.selection if self._transpose_preview else None,
+        )
         if key == self._image_key and self._surfaces:
             return
 
@@ -331,6 +464,10 @@ class SpectrogramView(TimelineCanvas):
             intensity = self._cache.columns(
                 channel, self.view.start, self.view.frames_per_pixel, width
             )
+            if self._transpose_preview:
+                intensity = self._preview_rows(
+                    intensity, self._selected_columns(width)
+                )
             # Row 0 is the lowest frequency; screen row 0 is the top.
             self._surfaces.append(self._make_surface(np.flipud(intensity), width))
         self._image_key = key
@@ -360,6 +497,16 @@ class SpectrogramView(TimelineCanvas):
                 self._foi_drag = handle
                 self.grab_focus()
                 return True
+            if self._transpose_mode:
+                # The mode owns the drag; everything is measured from here,
+                # in the lane it started in.
+                top, height = self.lane_geometry(event.y)
+                if height > 0:
+                    row = (top + height - event.y) * self.analyzer.n_rows / height
+                    self._transpose_from = (top, height, row)
+                self._transpose_preview = 0.0
+                self.grab_focus()
+                return True
             if self._overlay_note_at(event.x, event.y):
                 # Taking hold of the notes slides them in time; the selection
                 # is still there for every other pixel of the canvas.
@@ -374,9 +521,15 @@ class SpectrogramView(TimelineCanvas):
         if self._foi_drag is not None:
             self._drag_to(event.y)
             return True
+        if self._transpose_from is not None:
+            self._transpose_to(event.y)
+            return True
         if self._offset_drag is not None:
             self._drag_x = event.x
             self.queue_draw()
+            return True
+        if self._transpose_mode:
+            self._set_cursor_name("ns-resize")
             return True
         if self._handle_at(event.y) is not None:
             self._set_cursor_name("ns-resize")
@@ -400,6 +553,13 @@ class SpectrogramView(TimelineCanvas):
         if self._foi_drag is not None and event.button == 1:
             self._foi_drag = None
             self.set_foi(*self._foi)
+            return True
+        if self._transpose_from is not None and event.button == 1:
+            semitones = self._transpose_preview
+            self._transpose_from = None
+            self._transpose_preview = 0.0
+            self.queue_draw()
+            self.emit("transpose-requested", semitones)
             return True
         if self._offset_drag is not None and event.button == 1:
             self._drag_x = event.x
@@ -436,6 +596,8 @@ class SpectrogramView(TimelineCanvas):
         self._draw_note_names(cr, top, height, width)
         self._draw_foi_handles(cr, top, height, width)
         self._draw_channel_label(cr, channel, top, width)
+        if self._transpose_preview and channel == 0:
+            self._draw_transpose_readout(cr, top, width)
 
     def _draw_progress(self, cr, top: float, height: float, width: int) -> None:
         text = f"Analysing… {round(self._progress * 100)}%"

@@ -8,6 +8,7 @@ from gi.repository import Gtk
 
 from .. import APP_NAME, __version__
 from ..core.audio_io import AUDIO_EXTENSIONS
+from ..core.util import format_shift
 from ..diagnostics import system_report
 
 
@@ -149,6 +150,78 @@ def show_error(parent: Gtk.Window, primary: str, secondary: str = "") -> None:
         dialog.format_secondary_text(secondary)
     dialog.run()
     dialog.destroy()
+
+
+def choose_transpose(parent: Gtk.Window, semitones: float = 0.0) -> float | None:
+    """Ask how far to transpose, in semitones and cents.  None cancels."""
+    dialog = Gtk.Dialog(title="Transpose", transient_for=parent, modal=True)
+    dialog.add_buttons(
+        "_Cancel", Gtk.ResponseType.CANCEL, "_Transpose", Gtk.ResponseType.ACCEPT
+    )
+    dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+
+    grid = Gtk.Grid(column_spacing=8, row_spacing=8)
+    grid.set_border_width(12)
+    whole = int(semitones)
+    # Two fields rather than one decimal: a fifth up and eleven cents flat is
+    # how the amount is thought about, not 6.89.
+    steps = Gtk.SpinButton.new_with_range(-24, 24, 1)
+    steps.set_value(whole)
+    cents = Gtk.SpinButton.new_with_range(-99, 99, 1)
+    cents.set_value(round((semitones - whole) * 100))
+    for row, (label, widget) in enumerate(
+        (("Semitones:", steps), ("Cents:", cents))
+    ):
+        grid.attach(Gtk.Label(label=label, xalign=1.0), 0, row, 1, 1)
+        grid.attach(widget, 1, row, 1, 1)
+
+    summary = Gtk.Label(xalign=0.0)
+    summary.get_style_context().add_class("dim-label")
+    grid.attach(summary, 0, 2, 2, 1)
+
+    def refresh(*_args):
+        total = steps.get_value() + cents.get_value() / 100.0
+        summary.set_text(
+            "No change" if not total else f"{format_shift(total)}, duration unchanged"
+        )
+
+    steps.connect("value-changed", refresh)
+    cents.connect("value-changed", refresh)
+    refresh()
+
+    dialog.get_content_area().add(grid)
+    dialog.show_all()
+    try:
+        if dialog.run() != Gtk.ResponseType.ACCEPT:
+            return None
+        return steps.get_value() + cents.get_value() / 100.0
+    finally:
+        dialog.destroy()
+
+
+def confirm_tuning_snap(parent: Gtk.Window, estimate) -> bool:
+    """Show what the tuning came out as, and ask before acting on it."""
+    direction = "sharp" if estimate.cents > 0 else "flat"
+    dialog = Gtk.MessageDialog(
+        transient_for=parent,
+        modal=True,
+        message_type=Gtk.MessageType.QUESTION,
+        text=f"This audio is about {abs(estimate.cents):.0f} cents {direction}.",
+    )
+    dialog.format_secondary_text(
+        f"Transpose it {format_shift(-estimate.cents / 100.0)} to bring it to "
+        f"A=440 equal temperament?\n\n"
+        f"Measured from {estimate.partials} partials "
+        f"(agreement {estimate.confidence:.0%})."
+    )
+    dialog.add_buttons(
+        "_Cancel", Gtk.ResponseType.CANCEL, "_Transpose", Gtk.ResponseType.ACCEPT
+    )
+    dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+    try:
+        return dialog.run() == Gtk.ResponseType.ACCEPT
+    finally:
+        dialog.destroy()
 
 
 def build_system_info_dialog(parent: Gtk.Window, report: str) -> Gtk.Dialog:

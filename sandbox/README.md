@@ -57,7 +57,7 @@ analysing sooner.
 - Mouse: drag to select, drag a selection edge to adjust it, shift-click to
   extend, wheel to scroll, ctrl-wheel to zoom at the pointer, auto-scroll when
   you drag past the edge.
-- Transport: rewind / play / pause / stop on the toolbar; space plays and
+- Playback: rewind / play / pause / stop on the toolbar; space plays and
   stops, `p` pauses, Home and End jump to either end. Pause leaves the cursor
   under the playhead, so play carries on from there; stop leaves the cursor
   alone, so play repeats what you just heard.
@@ -67,7 +67,18 @@ analysing sooner.
   adds it to what is already there from the selection start, so both are
   audible; the file grows if the clipboard runs past the end, and sums are
   left unlimited, so two loud things clip and Normalize is the cure.
-- Effects menu: gain, normalize, fades, reverse, invert, DC removal, silence.
+- Modify menu: gain, normalize, fades, reverse, invert, DC removal, silence.
+- Transpose, three ways, all of them duration-preserving and undoable, and all
+  applying to the selection or to the whole file when nothing is selected:
+  **By Dragging** (Ctrl+Shift+U) moves the picture with the pointer — grab a
+  partial, pull it onto the pitch it should have had — so a pixel is worth
+  whatever a pixel is worth there: 12.5 cents inside the band of interest,
+  50 outside, and a drag across the boundary picks up both. Only the
+  selection moves while you drag; the rest of the song stays where it is, to
+  line the moving part up against. One transpose per arming: the mode lets go
+  afterwards, so the next drag picks a new selection; **Numeric…** (Ctrl+U) asks for semitones and cents; **Snap to
+  Tuning** measures how far the passage sits from A=440 equal temperament and
+  offers to correct it.
 - Open and save anything libsndfile handles; dirty-state tracking and
   save-before-close prompts.
 - Help ▸ System Information: the backend actually in use and why, the output
@@ -89,9 +100,11 @@ fflewddur/
     playback.py     engine interface + sounddevice and silent backends
     clipboard.py    the audio clipboard
   dsp/
-    effects.py      effects + the registry the Effects menu is built from
+    effects.py      effects + the registry the Modify menu is built from
     spectrogram.py  decimation pyramid + constant-Q analysis, pure numpy
     align.py        fitting a MIDI overlay to the analysis by shifting it
+    pitch.py        transposition: phase vocoder, then resample back
+    tuning.py       how far a passage sits from equal temperament
   ui/
     window.py       menu bar, toolbar, notebook, actions
     editor_view.py  one tab: ruler + canvases + scrollbar + the info row
@@ -133,6 +146,24 @@ and `row_edges`. Moving the band costs a re-analysis but no extra FFTs: the
 STFT per pyramid level is unchanged and only the reduction into rows differs,
 so the dense band is paid for out of the thinner rows elsewhere.
 
+**Dragging follows the frequency axis, anchored where it started.** The shift
+is the pitch under the pointer over the pitch first grabbed, so the picture
+tracks the cursor and the band of interest buys finer control where it is
+pointed. Both ends are converted to pitch before being subtracted, so a drag
+that crosses the boundary — or runs off the end of a lane — integrates the
+changing rate without being asked to. The anchor keeps the lane it began in:
+each lane restarts the axis at the top, so reading the pitch afresh in the
+next one down would jump. The preview shifts only the columns the edit would
+touch — the selection, or everything when there is no selection — so the rest
+of the song stays put as a reference to aim at.
+
+**Transposing keeps the duration.** Pitch and time are one knob in a
+recording, so `dsp/pitch.py` stretches with a phase vocoder and resamples back
+to the original length. Plain resampling would sound cleaner but change the
+length, which would break any alignment the file already has — and aligning is
+what this editor is for. `pitch_shift` is the only thing that knows which way
+round it is done.
+
 **No FFT runs to scroll.** `SpectrogramCache` analyses the whole document once
 — when a tab is first looked at, and again after each edit — at the finest time
 resolution the display can use, storing intensity as one byte per row per
@@ -145,7 +176,9 @@ powers of two rather than the allocation growing.
 ## Adding things
 
 - **An effect**: write the function in `dsp/effects.py` and add an `Effect(...)`
-  to `EFFECTS`. The menu item, the action and undo all follow.
+  to `EFFECTS`. The menu item, the action and undo all follow. (The menu is
+  labelled Modify, to keep off Edit's letter; in the code they stay effects,
+  which is what they are.)
 - **A menu item or toolbar button**: add the action in `window.py`
   (`_create_actions`) and reference its name in `ui/menus.py`. Menu and toolbar
   share the action, so enabled state stays in sync in one place —
@@ -165,6 +198,11 @@ powers of two rather than the allocation growing.
   Neither is incremental, and the spectrogram's ought to be.
 - The spectrogram is display-only: no spectral selection, no spectral editing,
   and no control over the dB floor or the colour map.
+- Transposition runs on the main thread: about 0.6 s per ten seconds of
+  stereo, so a long selection visibly stops the window. It wants the worker
+  thread the spectrogram already has.
+- The phase vocoder softens transients — a drum hit stretched and squeezed
+  again is not quite what it was. Sustained material is what it is good at.
 - No multi-track, no channel-selective editing.
 
 ## Tests
@@ -175,6 +213,8 @@ python3 tests/test_spectrogram.py   # decimation pyramid and analysis
 python3 tests/test_midi.py          # the MIDI reader
 python3 tests/test_align.py         # auto-snap, on synthesised performances
 python3 tests/test_diagnostics.py   # the report, and why playback fell back
+python3 tests/test_pitch.py         # transposition, measured not assumed
+python3 tests/test_tuning.py        # tuning estimation, including the round trip
 # or: pytest tests/
 ```
 

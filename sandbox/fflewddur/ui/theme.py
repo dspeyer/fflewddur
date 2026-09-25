@@ -53,6 +53,9 @@ class Palette:
     midi_note: Color = rgba("#ffffff", 0.38)
     midi_note_dragged: Color = rgba("#ffffff", 0.17)
 
+    #: The amount shown while a transpose is being dragged out.
+    transpose_readout: Color = rgba("#ffd479")
+
     #: Note names on the frequency axis, inside the band of interest.
     note_text: Color = rgba("#b9c6d4")
     note_tick: Color = rgba("#b9c6d4", 0.5)
