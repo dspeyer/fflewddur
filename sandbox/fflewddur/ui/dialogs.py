@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from gi.repository import Gtk
@@ -9,6 +10,7 @@ from gi.repository import Gtk
 from .. import APP_NAME, __version__
 from ..core.audio_io import AUDIO_EXTENSIONS
 from ..core.util import format_shift
+from ..dsp import effects
 from ..diagnostics import system_report
 
 
@@ -195,6 +197,59 @@ def choose_transpose(parent: Gtk.Window, semitones: float = 0.0) -> float | None
         if dialog.run() != Gtk.ResponseType.ACCEPT:
             return None
         return steps.get_value() + cents.get_value() / 100.0
+    finally:
+        dialog.destroy()
+
+
+def choose_echo(parent: Gtk.Window) -> dict | None:
+    """Delay and decay for the echo.  None cancels; the defaults usually do."""
+    dialog = Gtk.Dialog(title="Echo", transient_for=parent, modal=True)
+    dialog.add_buttons(
+        "_Cancel", Gtk.ResponseType.CANCEL, "_Apply", Gtk.ResponseType.ACCEPT
+    )
+    dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+
+    grid = Gtk.Grid(column_spacing=8, row_spacing=8)
+    grid.set_border_width(12)
+    delay = Gtk.SpinButton.new_with_range(0.01, 5.0, 0.05)
+    delay.set_digits(2)
+    delay.set_value(effects.ECHO_SECONDS)
+    ratio = Gtk.SpinButton.new_with_range(0.0, effects.ECHO_MAX_RATIO, 0.05)
+    ratio.set_digits(2)
+    ratio.set_value(effects.ECHO_RATIO)
+    for row, (label, widget) in enumerate(
+        (("Delay (seconds):", delay), ("Each repeat, times:", ratio))
+    ):
+        grid.attach(Gtk.Label(label=label, xalign=1.0), 0, row, 1, 1)
+        grid.attach(widget, 1, row, 1, 1)
+
+    summary = Gtk.Label(xalign=0.0, wrap=True, max_width_chars=42)
+    summary.get_style_context().add_class("dim-label")
+    grid.attach(summary, 0, 2, 2, 1)
+
+    def refresh(*_args):
+        seconds, times = delay.get_value(), ratio.get_value()
+        if times <= 0:
+            summary.set_text("No repeats: the audio is left as it is.")
+            return
+        # How many repeats before it is 60 dB down and effectively gone.
+        audible = math.ceil(math.log(0.001) / math.log(times))
+        summary.set_text(
+            f"A repeat every {seconds:.2f} s, each {times:.0%} as loud as the "
+            f"one before — about {audible} of them before they fade out. "
+            "The tail stops at the end of the selection."
+        )
+
+    delay.connect("value-changed", refresh)
+    ratio.connect("value-changed", refresh)
+    refresh()
+
+    dialog.get_content_area().add(grid)
+    dialog.show_all()
+    try:
+        if dialog.run() != Gtk.ResponseType.ACCEPT:
+            return None
+        return {"seconds": delay.get_value(), "ratio": ratio.get_value()}
     finally:
         dialog.destroy()
 

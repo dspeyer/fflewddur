@@ -20,6 +20,14 @@ from ..dsp import EFFECTS_BY_ID
 from . import dialogs, icons, menus
 from .editor_view import EditorView
 
+#: Effects that ask for their parameters first, named rather than referenced:
+#: everything else calls `dialogs.something(...)` at the point of use, and a
+#: dict of function objects captured at import time would not be the same
+#: thing — it snapshots whatever `dialogs` held when this module loaded.
+#: Keeping the mapping here rather than in `dsp` leaves the effects
+#: themselves free of the UI.
+EFFECT_SETTINGS = {"echo": "choose_echo"}
+
 #: Length of a default "Insert Silence", in seconds.
 SILENCE_SECONDS = 1.0
 
@@ -491,9 +499,22 @@ class MainWindow(Gtk.ApplicationWindow):
         effect = EFFECTS_BY_ID.get(parameter.get_string())
         if effect is None:
             return
+        settings = {}
+        if effect.has_settings:
+            ask = EFFECT_SETTINGS.get(effect.id)
+            if ask is not None:
+                settings = getattr(dialogs, ask)(self)
+                if settings is None:
+                    return  # cancelled
+
         document = editor.document
         start, end = document.selection_or_all()
-        document.apply_to_region(start, end, effect.fn, effect.label)
+        document.apply_to_region(
+            start,
+            end,
+            lambda audio, rate: effect.fn(audio, rate, **settings),
+            effect.label,
+        )
 
     # ------------------------------------------------------------------
     # Transposing

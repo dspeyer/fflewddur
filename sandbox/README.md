@@ -67,7 +67,10 @@ analysing sooner.
   adds it to what is already there from the selection start, so both are
   audible; the file grows if the clipboard runs past the end, and sums are
   left unlimited, so two loud things clip and Normalize is the cure.
-- Modify menu: gain, normalize, fades, reverse, invert, DC removal, silence.
+- Modify menu: gain, normalize, fades, reverse, invert, DC removal, silence,
+  and Echo — repeats every 0.3 s at 40% each by default, or ask it for other
+  numbers. Its tail stops at the end of the selection, as every effect's does:
+  growing the region would either overwrite what follows or shift it in time.
 - Transpose, three ways, all of them duration-preserving and undoable, and all
   applying to the selection or to the whole file when nothing is selected:
   **By Dragging** (Ctrl+Shift+U) moves the picture with the pointer — grab a
@@ -188,8 +191,9 @@ powers of two rather than the allocation growing.
 
 ## Known placeholders
 
-- Effects have fixed parameters and no dialog or preview (`Effect.has_settings`
-  is the hook for that).
+- Effects mostly have fixed parameters and none has a preview. Echo is the
+  first to use `Effect.has_settings`, which makes the menu add an ellipsis and
+  the window ask `EFFECT_SETTINGS` for a dialog before applying.
 - Paste between different sample rates doesn't resample; it puts up a
   warning dialog and pastes anyway, at the wrong pitch.
 - Peaks rebuild in full after an edit — O(n), noticeable on very long files.

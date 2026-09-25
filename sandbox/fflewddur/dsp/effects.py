@@ -4,9 +4,15 @@ Each effect is a pure function of (frames, channels) float32 audio and the
 sample rate, returning a new array.  The document wraps the call in an undo
 command, so nothing here needs to know about editing or the UI.
 
-These are deliberately parameterless for now — real versions want a settings
-dialog and a preview.  The registry below is what the Effects menu is built
-from, so adding an entry here adds a menu item.
+Most are deliberately parameterless; the ones that are not take keyword
+arguments with usable defaults, so the caller can offer a dialog or not
+bother.  The registry below is what the Modify menu is built from, so adding
+an entry here adds a menu item.
+
+Every effect returns the same number of frames it was given.  An echo would
+rather ring on past the end, but growing the region would either overwrite
+what follows or shift it in time, and neither is what "apply an effect to
+this bit" means.  Select a little further than the sound to keep the tail.
 """
 
 from __future__ import annotations
@@ -50,6 +56,41 @@ def fade_out(samples: np.ndarray, samplerate: int) -> np.ndarray:
     return samples * ramp[:, None]
 
 
+#: Echo defaults: a delay you can hear as a distinct repeat rather than as a
+#: room, and a ratio that dies away in a handful of them.
+ECHO_SECONDS = 0.3
+ECHO_RATIO = 0.4
+
+#: Ratios at or above 1 never decay; stop short of that.
+ECHO_MAX_RATIO = 0.95
+
+
+def echo(
+    samples: np.ndarray,
+    samplerate: int,
+    seconds: float = ECHO_SECONDS,
+    ratio: float = ECHO_RATIO,
+) -> np.ndarray:
+    """Repeats at `seconds` apart, each `ratio` as loud as the one before.
+
+    A feedback delay — each repeat feeds the next — so the repeats decay
+    rather than there being exactly one.  The tail is cut off at the end of
+    the region, as everything here is.
+    """
+    delay = int(round(max(seconds, 0.0) * samplerate))
+    ratio = float(min(max(ratio, 0.0), ECHO_MAX_RATIO))
+    if delay <= 0 or ratio <= 0.0 or samples.shape[0] <= delay:
+        return samples.copy()
+
+    out = samples.copy()
+    # y[n] = x[n] + ratio * y[n - delay], a block at a time: everything in
+    # one block depends only on the block before it.
+    for start in range(delay, out.shape[0], delay):
+        stop = min(start + delay, out.shape[0])
+        out[start:stop] += np.float32(ratio) * out[start - delay : stop - delay]
+    return out
+
+
 def silence(samples: np.ndarray, samplerate: int) -> np.ndarray:
     return np.zeros_like(samples)
 
@@ -62,12 +103,12 @@ def remove_dc(samples: np.ndarray, samplerate: int) -> np.ndarray:
 
 @dataclass(frozen=True)
 class Effect:
-    """One entry in the Effects menu."""
+    """One entry in the Modify menu."""
 
     id: str
     label: str
     fn: EffectFn
-    #: Set once the effect grows parameters worth a dialog.
+    #: Whether the caller should ask for parameters before applying.
     has_settings: bool = False
 
     @property
@@ -82,6 +123,7 @@ EFFECTS: tuple[Effect, ...] = (
     Effect("fade-out", "Fade Out", fade_out),
     Effect("reverse", "Reverse", reverse),
     Effect("invert", "Invert Phase", invert),
+    Effect("echo", "Echo", echo, has_settings=True),
     Effect("remove-dc", "Remove DC Offset", remove_dc),
     Effect("silence", "Silence", silence),
 )

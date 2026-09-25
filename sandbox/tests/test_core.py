@@ -224,6 +224,92 @@ def test_effects_are_shape_preserving():
         assert out.dtype == np.float32, effect.id
 
 
+def test_echo_repeats_at_the_delay_and_decays_by_the_ratio():
+    from fflewddur.dsp.effects import echo
+
+    impulse = np.zeros((1000, 1), np.float32)
+    impulse[0] = 1.0
+    out = echo(impulse, 1000, seconds=0.25, ratio=0.5)
+    hits = np.nonzero(np.abs(out[:, 0]) > 1e-6)[0]
+    assert hits.tolist() == [0, 250, 500, 750], hits
+    assert np.allclose(out[hits, 0], [1.0, 0.5, 0.25, 0.125], atol=1e-6)
+    assert out.shape == impulse.shape, "an effect never changes the length"
+
+
+def test_echo_leaves_the_original_underneath():
+    from fflewddur.dsp.effects import echo
+
+    source = make_doc(frames=5000, channels=1).samples
+    out = echo(source, 1000, seconds=1.0, ratio=0.5)
+    # Before the first repeat arrives, nothing has been added.
+    assert np.allclose(out[:1000], source[:1000], atol=1e-6)
+    assert not np.allclose(out[1000:], source[1000:], atol=1e-6)
+
+
+def test_echo_cannot_be_made_to_run_away():
+    from fflewddur.dsp.effects import ECHO_MAX_RATIO, echo
+
+    impulse = np.zeros((5000, 1), np.float32)
+    impulse[0] = 1.0
+    for ratio in (1.0, 1.5, 99.0):
+        out = echo(impulse, 1000, seconds=0.1, ratio=ratio)
+        assert np.all(np.isfinite(out))
+        peak = float(np.max(np.abs(out)))
+        assert peak <= 1.0 + 1e-6, f"ratio {ratio} grew to {peak}"
+    # Clamped to just under one, so it still decays.
+    out = echo(impulse, 1000, seconds=0.1, ratio=5.0)
+    assert abs(float(out[100, 0]) - ECHO_MAX_RATIO) < 1e-6
+
+
+def test_echo_does_nothing_when_it_cannot():
+    from fflewddur.dsp.effects import echo
+
+    source = make_doc(frames=2000, channels=2).samples
+    for kwargs in (
+        {"seconds": 0.0},           # no delay
+        {"seconds": -1.0},          # nonsense delay
+        {"ratio": 0.0},             # silent repeats
+        {"seconds": 10.0},          # longer than the region
+    ):
+        out = echo(source, 1000, **kwargs)
+        assert np.array_equal(out, source), kwargs
+        assert out is not source, "still a copy, never the caller's array"
+
+
+def test_echo_treats_channels_separately():
+    from fflewddur.dsp.effects import echo
+
+    stereo = np.zeros((1000, 2), np.float32)
+    stereo[0, 0] = 1.0     # left only
+    stereo[100, 1] = 1.0   # right only, later
+    out = echo(stereo, 1000, seconds=0.2, ratio=0.5)
+    assert abs(out[200, 0] - 0.5) < 1e-6 and abs(out[200, 1]) < 1e-6
+    assert abs(out[300, 1] - 0.5) < 1e-6 and abs(out[300, 0]) < 1e-6
+
+
+def test_echo_is_undoable_like_any_effect():
+    from fflewddur.dsp.effects import echo
+
+    doc = make_doc(frames=20_000)
+    before = doc.samples.copy()
+    doc.apply_to_region(0, doc.n_frames,
+                        lambda a, r: echo(a, r, seconds=0.05, ratio=0.5), "Echo")
+    assert not np.allclose(doc.samples, before)
+    assert doc.n_frames == len(before), "the file is the same length"
+    doc.undo()
+    assert np.array_equal(doc.samples, before)
+
+
+def test_echo_defaults_are_usable_without_asking():
+    from fflewddur.dsp.effects import ECHO_RATIO, ECHO_SECONDS, echo
+
+    assert 0.05 < ECHO_SECONDS < 1.0, "audible as a repeat, not as a room"
+    assert 0.0 < ECHO_RATIO < 1.0, "decays"
+    doc = make_doc(frames=44100 * 2)
+    out = echo(doc.samples, 44100)
+    assert not np.allclose(out, doc.samples), "the defaults do something"
+
+
 def test_normalize_hits_target():
     samples = (np.random.default_rng(0).random((1000, 2)).astype(np.float32) - 0.5) * 0.1
     out = effects.normalize(samples, 44100)
