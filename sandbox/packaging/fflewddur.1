@@ -1,0 +1,47 @@
+.TH FFLEWDDUR 1 "2026-09-26" "fflewddur @VERSION@" "User Commands"
+.SH NAME
+fflewddur \- audio editor built around a spectrogram
+.SH SYNOPSIS
+.B fflewddur
+.RI [ FILE .\|.\|.]
+.SH DESCRIPTION
+.B Fflewddur
+is a GTK audio editor whose main view is a constant-Q spectrogram rather
+than a waveform.  Named for Fflewddur Fflam, the bard of Prydain whose harp
+strings snapped whenever he stretched the truth, and for the FFT.
+.PP
+Each file named on the command line opens in its own tab.  Alongside the
+ordinary cut, copy, paste and effects, it can read a melody out of the
+analysis, let you correct the notes by hand, play them back as tones, and
+write them out as a LilyPond score.
+.SH OPTIONS
+Fflewddur takes no options; every setting lives in the window.  Arguments
+are treated as audio files to open.
+.SH FILES
+Audio is read and written through libsndfile: WAV, FLAC, AIFF, Ogg Vorbis,
+Opus, MP3 and others.  Reading MP3 needs libsndfile 1.1 or later.
+.SH ENVIRONMENT
+.TP
+.B GDK_BACKEND
+Set by GTK, not by Fflewddur; useful for running headless against Broadway.
+.SH NOTES
+Audio output goes through PortAudio by way of
+.BR python3-sounddevice .
+Without it, or without an audio device, the application still runs and the
+playhead still moves \(em it simply makes no sound.  Help \(em> System
+Information reports which backend is in use and why.
+.PP
+Installing
+.B python3-scipy
+makes the spectrogram analysis several times faster.  It is not required.
+.SH BUGS
+Melody detection hears one note at a time, and can mistake a strong overtone
+for the note itself.  The LilyPond export detects neither meter nor key.
+.SH AUTHOR
+Written by Daniel Speyer.
+.SH COPYRIGHT
+Copyright \(co 2026 Daniel Speyer.  License GPLv3+: GNU GPL version 3 or
+later <https://gnu.org/licenses/gpl.html>.
+.br
+This is free software: you are free to change and redistribute it.  There is
+NO WARRANTY, to the extent permitted by law.

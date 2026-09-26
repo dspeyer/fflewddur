@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Fflewddur
+GenericName=Audio Editor
+Comment=Edit audio and read the tune out of a spectrogram
+Exec=fflewddur %F
+TryExec=fflewddur
+Icon=org.fflewddur.Fflewddur
+Terminal=false
+Categories=AudioVideo;Audio;AudioVideoEditing;
+Keywords=audio;sound;wave;spectrogram;editor;melody;pitch;
+StartupNotify=true
+StartupWMClass=Fflewddur
+MimeType=audio/x-wav;audio/wav;audio/flac;audio/x-flac;audio/x-aiff;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/mpeg;audio/basic;

@@ -7,7 +7,7 @@ name = "fflewddur"
 version = "0.1.0"
 description = "A GTK audio editor"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.24", "soundfile>=0.12"]
+dependencies = ["numpy>=1.24", "soundfile>=0.10"]
 
 # PyGObject is intentionally not listed: it wants system GTK development
 # packages and is far better installed through the distro.

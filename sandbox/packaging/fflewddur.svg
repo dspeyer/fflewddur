@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Fflewddur</title>
+  <!-- The app's own canvas colour, so the icon and the window agree. -->
+  <rect width="128" height="128" rx="26" fill="#161a20"/>
+  <rect x="0.5" y="0.5" width="127" height="127" rx="25.5" fill="none"
+        stroke="#2b3540" stroke-width="1"/>
+
+  <!-- A harp: Fflewddur Fflam's, whose strings broke when he stretched the
+       truth.  Its strings double as a spectrogram's columns. -->
+  <g stroke="#4aa3df" stroke-width="6" stroke-linecap="round" fill="none">
+    <path d="M34 100 L34 40 Q34 22 62 22"/>
+    <path d="M34 100 L96 100"/>
+  </g>
+
+  <!-- Strings, at the varying heights of an analysis. -->
+  <g stroke="#8fd2ff" stroke-width="3.2" stroke-linecap="round">
+    <line x1="44" y1="96" x2="44" y2="42"/>
+    <line x1="54" y1="96" x2="54" y2="30"/>
+    <line x1="64" y1="96" x2="64" y2="48"/>
+    <line x1="74" y1="96" x2="74" y2="36"/>
+    <line x1="84" y1="96" x2="84" y2="58"/>
+  </g>
+
+  <!-- One string caught mid-sound, in the colour the melody is drawn in. -->
+  <line x1="64" y1="96" x2="64" y2="48" stroke="#54e08a" stroke-width="3.2"
+        stroke-linecap="round"/>
+  <circle cx="64" cy="48" r="5.5" fill="#7dffb0"/>
+</svg>

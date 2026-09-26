@@ -2,7 +2,9 @@
 #   Debian/Ubuntu: apt install python3-gi gir1.2-gtk-3.0 python3-cairo
 #   Fedora:        dnf install python3-gobject gtk3
 numpy>=1.24
-soundfile>=0.12
+# 0.10 is enough for everything used here; reading MP3 is a
+# libsndfile 1.1 feature, not a soundfile one.
+soundfile>=0.10
 
 # Optional: real audio output.  Without it playback runs silently.
 sounddevice>=0.4

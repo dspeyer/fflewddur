@@ -18,7 +18,26 @@ pip install -r requirements.txt
 python3 -m fflewddur [files...]
 ```
 
-`sounddevice` is optional. Without it (or without an audio device) the app runs
+Or build and install a Debian package:
+
+```sh
+packaging/build-deb.sh              # leaves dist/fflewddur_0.1.0-1_all.deb
+sudo apt install ./dist/fflewddur_0.1.0-1_all.deb
+```
+
+Reading MP3 needs libsndfile 1.1 or newer (bookworm has 1.2; Ubuntu 22.04 has
+1.0.31 and will not). That is a libsndfile feature rather than a `soundfile`
+one, so it is not expressed as a package version — MP3s just refuse to open,
+and nothing else is affected.
+
+That pulls in GTK, numpy and soundfile from the distro, installs a launcher,
+a desktop entry and a man page, and byte-compiles the package on install.
+Note that Debian has no `sounddevice` package, so an installed Fflewddur is
+silent until you `apt install libportaudio2 && pip install --user
+sounddevice`. Everything else works without it.
+
+`sounddevice` is optional and is not in Debian; `pip install sounddevice`
+after `apt install libportaudio2`. Without it (or without an audio device) the app runs
 on a silent playback backend — the playhead moves in real time, you just don't
 hear anything. Nothing in the window says so; Help ▸ System Information says
 which backend is live and why. `scipy` is optional
@@ -341,3 +360,34 @@ GDK_BACKEND=broadway BROADWAY_DISPLAY=:5 python3 tests/ui/driver.py
 
 See `tests/ui/README.md`, particularly about `/dev/shm` filling up and
 producing crashes that look like application bugs and are not.
+
+## Checking melody detection
+
+The suites say whether detection still does what it did. Whether it is *right*
+needs an answer from somewhere else, which is what `tools/melody_check.py` is
+for:
+
+```sh
+tools/melody_check.py               # doreme.mp3 beside an autocorrelation track
+tools/melody_check.py FILE --foi 62,1000
+tools/melody_check.py --sweep       # synthetic voices; the parameter trade-off
+```
+
+Autocorrelation is a poor melody detector — it octave-errors and knows nothing
+about bands of interest — but it is wrong in entirely different ways, so where
+the two disagree is worth a look. Every real defect found so far came from that
+disagreement rather than from the test suite. `--sweep` sings held notes across
+vibrato rate, depth and detuning and prints both sides of the trade: how many
+held notes come back as one note, against the shortest slurred note still told
+apart from its neighbour.
+
+## Licence
+
+Copyright © 2026 Daniel Speyer.
+
+Fflewddur is free software: you may redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. It is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
+A PARTICULAR PURPOSE. See [COPYING](COPYING) for the full text.

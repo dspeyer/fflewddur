@@ -357,6 +357,11 @@ def show_about(parent: Gtk.Window) -> None:
         version=__version__,
         comments="An audio editor for people the other ones annoy.",
         logo_icon_name="audio-x-generic",
+        copyright="Copyright \u00a9 2026 Daniel Speyer",
+        # GTK draws the licence itself from the type, so there is no text
+        # here to drift out of step with COPYING.
+        license_type=Gtk.License.GPL_3_0,
+        website="https://example.invalid/fflewddur",
     )
     dialog.run()
     dialog.destroy()
