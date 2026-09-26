@@ -30,6 +30,7 @@ ACCELERATORS = {
     "win.select-all": ["<Control>a"],
     "win.select-none": ["<Control><Shift>a"],
     "win.play": ["space"],
+    "win.play-notes": ["<Shift>space"],
     "win.pause": ["p"],
     "win.stop": ["<Control>space"],
     "win.go-start": ["Home"],
@@ -39,6 +40,8 @@ ACCELERATORS = {
     "win.zoom-fit": ["<Control>0"],
     "win.zoom-selection": ["<Control>e"],
     "win.show-waveform": ["<Control><Shift>w"],
+    "win.detect-melody": ["<Control>d"],
+    "win.draw-notes": ["<Control><Shift>d"],
     "win.transpose-numeric": ["<Control>u"],
     "win.transpose-drag": ["<Control><Shift>u"],
 }
@@ -144,6 +147,7 @@ def build_menubar() -> Gio.Menu:
         None,
         _section(
             ("_Play/Stop", "win.play"),
+            ("Play _Notes", "win.play-notes"),
             ("Pa_use", "win.pause"),
             ("_Stop", "win.stop"),
         ),
@@ -164,6 +168,21 @@ def build_menubar() -> Gio.Menu:
         item.set_action_and_target_value("win.effect", GLib.Variant("s", effect.id))
         modify_menu.append_item(item)
     menubar.append_submenu("_Modify", modify_menu)
+
+    inspect_menu = Gio.Menu()
+    inspect_menu.append_section(
+        None,
+        _section(
+            ("_Detect Melody", "win.detect-melody"),
+            ("_Clear Melody", "win.clear-melody"),
+        ),
+    )
+    inspect_menu.append_section(
+        None, _section(("_Export LilyPond…", "win.export-lilypond"))
+    )
+    # Stateful, so GTK draws it with a check mark.
+    inspect_menu.append_section(None, _section(("Dra_w Notes", "win.draw-notes")))
+    menubar.append_submenu("_Inspect", inspect_menu)
 
     transpose_menu = Gio.Menu()
     # The drag one is stateful, so GTK gives it a check mark.

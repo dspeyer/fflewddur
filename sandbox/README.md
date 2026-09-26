@@ -42,6 +42,72 @@ analysing sooner.
   the notes of a MIDI file drawn over the analysis as translucent bars, each a
   quarter tone thick, so they magnify with the band of interest. The tab's
   bottom row names the file and offers snap, show/hide and close.
+- Inspect ▸ Detect Melody (Ctrl+D) — in each 20 ms slice, one row inside the
+  band of interest is taken as the note being played, rounded to the nearest
+  named pitch, and runs of one pitch are joined into a single note. Not simply
+  the loudest row: a sung note often has more energy in its second harmonic
+  than its first, so each row is judged on its level, plus how much of its own
+  harmonic series sits above it, minus how much it looks like somebody else's
+  overtone. Both adjustments are capped, so a row that is much louder still
+  wins — a fundamental up to about 18 dB under its own second harmonic is
+  recovered, and past that the loud partial is, honestly, what is there.
+  Nothing is rounded to a name until the note is over. Vibrato is routinely
+  wide enough to cross the line between two names, and a singer does not sit
+  exactly on one, so rounding slice by slice turned a held note into twenty
+  staccato ones. Instead the pitch track is smoothed over 0.12 s, and a note
+  runs until the pitch leaves *its own* centre — not the nearest name — by
+  more than two thirds of a semitone and stays away. A voice sitting squarely
+  on the line is always near its own centre, so there is no boundary left to
+  flicker across. The name then comes from the average of the note's slices,
+  trimmed of outliers: vibrato dwells at its extremes, so the track is two
+  humps with a hollow between, and a median would land on whichever hump won
+  rather than in the middle where the note is.
+- Inspect ▸ Export LilyPond… — the detected notes as a score, greyed until
+  there are some. Nothing detects a beat, so the commonest note length is
+  taken to be a quarter — a tune is mostly made of its ordinary note — and
+  every length is then rounded to the note values a score really uses: the
+  powers of two and their dotted forms, nothing divided by three. Rounded by
+  ratio rather than by difference, since being an eighth out matters to a
+  sixteenth and not to a whole note. Gaps become rests, except gaps too small
+  to have been meant, and a note too long to spell is written tied. The file
+  names the tempo it inferred, carries a treble or bass clef to suit the
+  range, and leaves bar lines wherever 4/4 puts them, since no meter was
+  detected. Accidentals are spelled as sharps: without a key there is nothing
+  to say otherwise.
+- Detected notes can be corrected by hand. Drag the middle of one and it
+  follows the pointer, its pitch snapping to named ones; a bin appears at the
+  top of the view, and dropping a note in it throws it away. Drag either end
+  and only that end moves, so a note can be lengthened or shortened without
+  changing its pitch. The pointer says which is on offer — a resize arrow over
+  an edge, a hand over the middle. Drag two notes of the same pitch into each
+  other, by either route, and they become one — that is how you say "those
+  were really one note". Different pitches over the same moment are two things
+  observed and stay two; notes that merely touch stay two as well. Detection is a guess, and this is
+  how you disagree with it.
+- Inspect ▸ Draw Notes (Ctrl+Shift+D) — while it is on, clicking bare
+  spectrogram puts a note there at the named pitch you clicked, a quarter of a
+  second long; drag instead and it runs from the click to the pointer, either
+  direction. Clicking a note that is already there picks it up as usual. It
+  and transpose-by-dragging both want the plain drag, so turning one on turns
+  the other off. Joined only while the sound is dying away: a slice that comes back
+  louder after a fade is the same note struck again, and gets its own. The
+  result is drawn as green translucent ovals, a semitone tall. Point the band
+  at the register the tune sits in and the accompaniment stops competing.
+- Playback ▸ Play Notes (Shift+Space, greyed until something has been
+  detected or drawn) — the notes as sine tones, one per note, briefly faded
+  in and out so the starts do not click. It plays over the document's own
+  clock, so the playhead runs along the spectrogram where the tones belong
+  and you can hear whether the reading matches the recording. It takes the
+  cursor and the selection exactly as Play does: a selection is what plays,
+  except that a cursor inside one resumes from there, and with nothing
+  selected it runs from the cursor to the last note — or, if the cursor is
+  already past that, plays them all. So Pause and Play Notes work together
+  the way Pause and Play do. Level follows an A-weighting, because equal amplitude is not
+  equal loudness — a 150 Hz sine sounds about 10 dB quieter than a 440 Hz
+  one, and the bass of a tune otherwise fades out. Below 300 Hz the tone also
+  grows overtones, ramped in gradually: small speakers reproduce almost
+  nothing down there, and a pure tone gives the ear nothing to reconstruct
+  the pitch from.
 - Lining the overlay up: take hold of any note bar and drag sideways. The notes
   follow the pointer at a lower opacity, so you can see what is underneath
   while you aim; letting go commits, and the offset is shown beside the name.
@@ -108,6 +174,7 @@ fflewddur/
     align.py        fitting a MIDI overlay to the analysis by shifting it
     pitch.py        transposition: phase vocoder, then resample back
     tuning.py       how far a passage sits from equal temperament
+    melody.py       one pitch per slice — roots preferred — joined into notes
   ui/
     window.py       menu bar, toolbar, notebook, actions
     editor_view.py  one tab: ruler + canvases + scrollbar + the info row
@@ -207,6 +274,40 @@ powers of two rather than the allocation growing.
   thread the spectrogram already has.
 - The phase vocoder softens transients — a drum hit stretched and squeezed
   again is not quite what it was. Sustained material is what it is good at.
+- A note's ends are trimmed by the analysis window's smear, but never by more
+  than a tenth of the note at each end. Down in the bass that window is most
+  of a second — longer than the note — and trimming blind took every sung
+  note down to the shortest note allowed. The cap is set where a note's
+  measured *length* comes out closest to what was played; its start is very
+  slightly better trimmed harder, but only by 20 ms, and length is what
+  matters here.
+- Two notes slurred together with no gap cannot be told apart below about
+  0.12 s each — half the pitch smoothing window. With a gap between them the
+  limit is the 0.06 s minimum note length, as before.
+- A note with wide vibrato is still named up to about 20 cents sharp of what
+  was sung. The two humps of the vibrato are not the same size: constant-Q
+  analyses the lower one through a longer window, which smears it and costs
+  it slices, so the average leans high. Averaging the humps rather than
+  taking a median removed most of this, and the rest wants weighting each
+  slice by how sharp its peak is.
+- The LilyPond export has no meter and no key. It cannot: neither is
+  detected, so bar lines fall every four quarters and accidentals are always
+  sharps. The beat is only the commonest note length, so a tune whose
+  ordinary note is an eighth comes out written in quarters at half the tempo
+  — right rhythm, wrong notation. Tuplets are never written, by request, so
+  genuinely triplet playing is rounded to the nearest plain value.
+- Melody detection hears one note at a time: one row in the band, per slice.
+  Corrections to detected notes are not undoable — they are marks on the
+  analysis, not edits to the audio, and the undo stack belongs to the
+  document. Detecting again replaces them. Two notes at once and it reports whichever is louder, so it reads
+  a tune, not a chord. It also cannot place a note more precisely than the
+  analysis window at that pitch — a third of a second down in the melodic
+  register — so the ends of each note are trimmed by half a window to put it
+  back where it was played, and short notes are reported as roughly-when.
+  Play Notes has one tone per note and no dynamics: it tells you the pitches
+  and the timing, not how the phrase was sung. Its loudness correction runs
+  out of headroom below about 130 Hz — full compensation at the bottom of
+  the piano wants +20 dB — so the lowest octave is still up to 8 dB down.
 - No multi-track, no channel-selective editing.
 
 ## Tests
@@ -219,6 +320,8 @@ python3 tests/test_align.py         # auto-snap, on synthesised performances
 python3 tests/test_diagnostics.py   # the report, and why playback fell back
 python3 tests/test_pitch.py         # transposition, measured not assumed
 python3 tests/test_tuning.py        # tuning estimation, including the round trip
+python3 tests/test_melody.py        # detection, on synthesised playing
+python3 tests/test_lilypond.py      # notes to notation
 # or: pytest tests/
 ```
 
@@ -226,11 +329,15 @@ python3 tests/test_tuning.py        # tuning estimation, including the round tri
 against `mido` when `mido` happens to be installed — it is not a dependency,
 and the check quietly skips when it is absent.
 
-Core logic is testable without a display. The GTK layer was exercised headlessly
-through `broadwayd` by driving the actions and rendering the window to PNG,
-which is worth repeating for UI changes:
+Core logic is testable without a display. The GTK layer has its own harness:
+`tests/ui/driver.py` runs the real app against `broadwayd`, drives it through
+the actions and synthesised pointer events, and renders the window to PNG at
+every step — which is how anything visual is checked.
 
 ```sh
 broadwayd :5 &
-GDK_BACKEND=broadway BROADWAY_DISPLAY=:5 python3 -m fflewddur file.wav
+GDK_BACKEND=broadway BROADWAY_DISPLAY=:5 python3 tests/ui/driver.py
 ```
+
+See `tests/ui/README.md`, particularly about `/dev/shm` filling up and
+producing crashes that look like application bugs and are not.

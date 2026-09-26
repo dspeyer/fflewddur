@@ -92,6 +92,10 @@ class TimelineCanvas(Gtk.DrawingArea):
     def draw_lane(self, cr, channel: int, top: float, height: float, width: int) -> None:
         raise NotImplementedError
 
+    def draw_over_lanes(self, cr, width: int, height: int) -> None:
+        """Anything belonging to the canvas rather than to one lane."""
+
+
     def frequency_at(self, y: float, top: float, height: float) -> float:
         """Frequency under the pointer, or -1 for views without a pitch axis."""
         return -1.0
@@ -164,6 +168,7 @@ class TimelineCanvas(Gtk.DrawingArea):
             cr.rectangle(0, top, width, LANE_GAP_PX)
         cr.fill()
 
+        self.draw_over_lanes(cr, width, height)
         self._draw_selection(cr, width, height)
         self._draw_marker(cr, self.document.cursor, height, PALETTE.cursor)
         if self.playback.is_playing and self.playback.document is self.document:

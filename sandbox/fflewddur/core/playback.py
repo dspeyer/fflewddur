@@ -40,6 +40,8 @@ class PlaybackEngine(GObject.GObject):
         self._position = 0
         self._playing = False
         self._tick_id = 0
+        self._audio = None
+        self._origin = 0
 
     @property
     def is_playing(self) -> bool:
@@ -54,7 +56,21 @@ class PlaybackEngine(GObject.GObject):
     def document(self):
         return self._document
 
-    def play(self, document, start: int = 0, end: int | None = None) -> None:
+    def play(
+        self,
+        document,
+        start: int = 0,
+        end: int | None = None,
+        audio=None,
+        origin: int = 0,
+    ) -> None:
+        """Play `document` from `start` to `end`, in its own frames.
+
+        `audio` plays something else in its place — a rendering of the
+        detected notes, say — while positions stay in the document's
+        timeline, so the playhead lands where the sound belongs.  `origin`
+        is the document frame that `audio` starts at.
+        """
         self.stop()
         n_frames = document.n_frames
         start = max(0, min(int(start), n_frames))
@@ -62,6 +78,8 @@ class PlaybackEngine(GObject.GObject):
         if end <= start:
             return
         self._document = document
+        self._audio = document.samples if audio is None else audio
+        self._origin = int(origin)
         self._start = self._position = start
         self._end = end
         self._playing = True
@@ -154,14 +172,18 @@ class SoundDeviceEngine(PlaybackEngine):
     def _begin(self) -> None:
         doc = self._document
         self._cursor = self._start
-        samples = doc.samples
+        samples = self._audio
+        origin = self._origin
 
         def callback(outdata, frames, time_info, status):  # audio thread
             start = self._cursor
             stop = min(start + frames, self._end)
-            count = max(0, stop - start)
+            # Whatever is being played may begin part-way along the
+            # document's timeline; the cursor is in the document's frames.
+            first, last = start - origin, stop - origin
+            count = max(0, min(last, samples.shape[0]) - max(first, 0))
             if count:
-                outdata[:count] = samples[start:stop]
+                outdata[:count] = samples[max(first, 0) : max(first, 0) + count]
             if count < frames:
                 outdata[count:] = 0
                 self._cursor = stop

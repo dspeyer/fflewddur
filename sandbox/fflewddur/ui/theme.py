@@ -53,6 +53,19 @@ class Palette:
     midi_note: Color = rgba("#ffffff", 0.38)
     midi_note_dragged: Color = rgba("#ffffff", 0.17)
 
+    #: Notes found by Inspect ▸ Detect Melody.  Green, to be told apart at a
+    #: glance from the white bars of a MIDI overlay sitting over the same
+    #: picture, and translucent enough to read the analysis underneath.
+    melody_note: Color = rgba("#54e08a", 0.34)
+    melody_edge: Color = rgba("#7dffb0", 0.55)
+
+    #: A note being dragged, and the bin that appears to drop it in.
+    melody_dragged: Color = rgba("#9dffc8", 0.55)
+    trash_face: Color = rgba("#1b2028", 0.92)
+    trash_edge: Color = rgba("#8fa0b2", 0.7)
+    trash_armed: Color = rgba("#c0392b", 0.92)
+    trash_armed_edge: Color = rgba("#ff8a7a", 0.95)
+
     #: The amount shown while a transpose is being dragged out.
     transpose_readout: Color = rgba("#ffd479")
 

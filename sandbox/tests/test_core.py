@@ -342,6 +342,20 @@ def test_white_keys_are_named_and_tuned():
     assert len(white_keys_between(261.62, 523.26)) == 8  # C4..C5 inclusive
 
 
+def test_no_two_actions_claim_the_same_key():
+    """A duplicate accelerator silently gives the key to one of them."""
+    import collections
+
+    from fflewddur.ui.menus import ACCELERATORS
+
+    claimed = collections.defaultdict(list)
+    for action, keys in ACCELERATORS.items():
+        for key in keys:
+            claimed[key].append(action)
+    clashes = {key: names for key, names in claimed.items() if len(names) > 1}
+    assert not clashes, f"two actions on one key: {clashes}"
+
+
 def test_format_time_rolls_over_instead_of_printing_sixty():
     from fflewddur.core.util import format_time
 

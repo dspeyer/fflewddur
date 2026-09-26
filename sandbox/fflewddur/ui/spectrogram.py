@@ -18,8 +18,9 @@ import threading
 
 import cairo
 import numpy as np
-from gi.repository import GLib, GObject
+from gi.repository import Gdk, GLib, GObject, Gtk
 
+from ..core.midi import MidiOverlay
 from ..core.util import (
     A4_HZ,
     A4_MIDI,
@@ -27,8 +28,10 @@ from ..core.util import (
     format_shift,
     white_keys_between,
 )
+from ..dsp.melody import MIN_NOTE_SECONDS, merge_overlapping
 from ..dsp.spectrogram import FOI_MIN_OCTAVES, SpectrogramAnalyzer, SpectrogramCache
-from .canvas import TimelineCanvas
+from . import icons
+from .canvas import EDGE_GRAB_PX, TimelineCanvas
 from .colormap import intensity_to_cairo_rgb24
 from .theme import PALETTE, set_source
 
@@ -54,6 +57,26 @@ _OVERLAY_GRAB_PX = 4
 #: its own pitch, so the bar is a quarter tone thick.
 _QUARTER_TONE = 2.0 ** (1.0 / 48.0)
 
+#: Half a semitone: a detected note is drawn as tall as the rounding that
+#: named it, which is also what makes the ovals read as ovals.
+_SEMITONE_EDGE = 2.0 ** (1.0 / 24.0)
+
+#: How close the pointer must come to a detected note to take hold of it.
+_MELODY_GRAB_PX = 6
+
+#: How long a note drawn with a single click is.  Drag while drawing and it
+#: is however long you drag; this is what a click on its own means.
+DRAWN_SECONDS = 0.25
+
+#: A note narrower than this has no room for separate edge and body targets,
+#: so all of it moves and none of it resizes.
+_MELODY_RESIZABLE_PX = 3 * EDGE_GRAB_PX
+
+#: The bin that appears while a note is being dragged, and how far below the
+#: top of whatever is on screen it sits.
+TRASH_PX = 58
+TRASH_MARGIN_PX = 10
+
 _CHANNEL_NAMES = {1: ("M",), 2: ("L", "R"), 4: ("FL", "FR", "RL", "RR")}
 
 
@@ -75,6 +98,12 @@ class SpectrogramView(TimelineCanvas):
             None,
             (GObject.TYPE_DOUBLE,),
         ),
+        # A detected note was moved or thrown away; carries the new melody.
+        "melody-edited": (
+            GObject.SignalFlags.RUN_FIRST,
+            None,
+            (GObject.TYPE_PYOBJECT,),
+        ),
     }
 
     #: 48 px/octave is the whole point; never stretch to fill.
@@ -93,6 +122,11 @@ class SpectrogramView(TimelineCanvas):
         self._foi = self.analyzer.foi
         self._overlay = None
         self._overlay_offset = 0.0
+        self._melody = None
+        self._melody_drag = None  # (index, original note, x grabbed at, mode)
+        self._drawing = False
+        self._melody_x = 0.0
+        self._melody_y = 0.0
         self._transpose_mode = False
         #: (lane top, lane height, row) of wherever the drag took hold.
         self._transpose_from: tuple[float, float, float] | None = None
@@ -161,6 +195,265 @@ class SpectrogramView(TimelineCanvas):
         rows = self.analyzer.row_of_frequency(frequencies)
         centres = top + height - rows * height / self.analyzer.n_rows
         return bool(np.any(np.abs(centres - y) <= _OVERLAY_GRAB_PX))
+
+    def set_melody(self, melody) -> None:
+        """Notes found by detection, or None to take them off."""
+        self._melody = melody
+        self.queue_draw()
+
+    @property
+    def melody(self):
+        return self._melody
+
+    # -- dragging one of them ------------------------------------------
+
+    def _melody_note_at(self, x: float, y: float, margin_px: float = 0.0):
+        """Index of the detected note under the pointer, or None.
+
+        `margin_px` widens the reach in time, so an edge can be taken hold of
+        from just outside the note as well as just inside it.
+        """
+        if self._melody is None or not len(self._melody):
+            return None
+        top, height = self.lane_geometry(y)
+        if height <= 0:
+            return None
+        rate = self.document.samplerate
+        when = self.view.x_to_frame(x) / rate
+        margin = margin_px * self.view.frames_per_pixel / rate
+        notes = self._melody.notes
+        covering = np.nonzero(
+            (notes[:, 0] - margin <= when) & (notes[:, 1] + margin >= when)
+        )[0]
+        if not covering.size:
+            return None
+        frequencies = A4_HZ * 2.0 ** ((notes[covering, 2] - A4_MIDI) / 12.0)
+        rows = self.analyzer.row_of_frequency(frequencies)
+        centres = top + height - rows * height / self.analyzer.n_rows
+        near = np.abs(centres - y) <= _MELODY_GRAB_PX
+        return int(covering[np.argmax(near)]) if near.any() else None
+
+    def set_draw_notes(self, enabled: bool) -> None:
+        """While on, clicking bare spectrogram puts a note there."""
+        self._drawing = bool(enabled)
+        self.queue_draw()
+
+    def _draw_note_at(self, x: float, y: float) -> bool:
+        """Start a new note under the pointer.  False if there is no pitch."""
+        frequency = self.frequency_under(y)
+        if frequency <= 0:
+            return False
+        rate = self.document.samplerate
+        begins = self.view.x_to_frame(x) / rate
+        note = (
+            begins,
+            begins + DRAWN_SECONDS,
+            float(round(12.0 * math.log2(frequency / A4_HZ) + A4_MIDI)),
+        )
+        # Added straight away so it can be seen, then dragged by its far end:
+        # a click leaves it the default length, a drag sizes it.
+        self._melody, index = self._melody_with(note)
+        self._melody_drag = (index, note, x, "draw")
+        self._melody_x, self._melody_y = x, y
+        return True
+
+    def _melody_with(self, note):
+        """This melody plus one note, and where that note sorted to."""
+        existing = (
+            self._melody.notes if self._melody is not None else np.zeros((0, 3))
+        )
+        overlay = MidiOverlay(np.concatenate([existing, [note]]))
+        wanted = np.asarray(note, dtype=np.float64)
+        index = int(np.flatnonzero(np.all(overlay.notes == wanted, axis=1))[0])
+        return overlay, index
+
+    def _melody_target(self, x: float, y: float):
+        """(index, "start" | "end" | "move") under the pointer, or None.
+
+        An edge is the more particular thing to be pointing at, so it wins —
+        but only on a note wide enough to have edges and a middle.
+        """
+        index = self._melody_note_at(x, y, EDGE_GRAB_PX)
+        if index is None:
+            return None
+        begins, ends, _ = self._melody.notes[index]
+        rate = self.document.samplerate
+        left = self.view.frame_to_x(begins * rate)
+        right = self.view.frame_to_x(ends * rate)
+        if right - left > _MELODY_RESIZABLE_PX:
+            if abs(x - left) <= EDGE_GRAB_PX:
+                return index, "start"
+            if abs(x - right) <= EDGE_GRAB_PX:
+                return index, "end"
+        # Outside the note in time and not on an edge: not a target at all.
+        return (index, "move") if left <= x <= right else None
+
+    def _dragged_note(self):
+        """Where the note being dragged has got to.
+
+        Moving is free in time and snapped in pitch; dragging an edge changes
+        only when the note starts or stops, and never past the other end.
+        """
+        index, (begins, ends, number), grabbed_x, mode = self._melody_drag
+        rate = self.document.samplerate
+        moved = (self._melody_x - grabbed_x) * self.view.frames_per_pixel / rate
+        if mode == "draw":
+            # A new note runs from where it was started to wherever the
+            # pointer has got to, either way round.  Too short to have been
+            # meant — a click — and it takes the default length instead.
+            now = self.view.x_to_frame(self._melody_x) / rate
+            low, high = (begins, now) if now > begins else (now, begins)
+            if high - low < MIN_NOTE_SECONDS:
+                low, high = begins, begins + DRAWN_SECONDS
+            return (low, high, number)
+        if mode == "start":
+            return (min(begins + moved, ends - MIN_NOTE_SECONDS), ends, number)
+        if mode == "end":
+            return (begins, max(ends + moved, begins + MIN_NOTE_SECONDS), number)
+
+        frequency = self.frequency_under(self._melody_y)
+        if frequency > 0:
+            # Snapping to named pitches is the whole point: a detected note
+            # is a guess at one, and the correction is another.
+            number = round(12.0 * math.log2(frequency / A4_HZ) + A4_MIDI)
+        return (begins + moved, ends + moved, float(number))
+
+    def _finish_melody_drag(self):
+        """The melody as the drag leaves it: the note moved, or gone."""
+        index, _, _, mode = self._melody_drag
+        notes = self._melody.notes
+        if mode == "move" and self._over_trash(self._melody_x, self._melody_y):
+            kept = np.delete(notes, index, axis=0)
+        else:
+            kept = notes.copy()
+            kept[index] = self._dragged_note()
+            # Dragged into a neighbour: a melody has one note at a time, so
+            # they become one.
+            kept = merge_overlapping(kept, index)
+        self._melody_drag = None
+        edited = MidiOverlay(kept)
+        self._melody = edited
+        return edited
+
+    def _visible_rect(self):
+        """The part of this canvas actually on screen, in its own coordinates.
+
+        The lane is taller than any window and lives in a scroller, so the
+        widget's own top is usually somewhere above the view.
+        """
+        width = self.get_allocated_width()
+        scroller = self.get_ancestor(Gtk.ScrolledWindow)
+        if scroller is None:
+            return 0.0, 0.0, float(width), float(self.get_allocated_height())
+        adjustment = scroller.get_vadjustment()
+        return 0.0, adjustment.get_value(), float(width), adjustment.get_page_size()
+
+    def _trash_rect(self):
+        """Where the bin sits: top centre of whatever is on screen."""
+        x, y, width, _ = self._visible_rect()
+        return (x + (width - TRASH_PX) / 2.0, y + TRASH_MARGIN_PX, TRASH_PX, TRASH_PX)
+
+    def _over_trash(self, x: float, y: float) -> bool:
+        left, top, width, height = self._trash_rect()
+        return left <= x <= left + width and top <= y <= top + height
+
+    def draw_over_lanes(self, cr, width: int, height: int) -> None:
+        # Only while a whole note is being carried: an edge cannot
+        # meaningfully be dropped anywhere.
+        if self._melody_drag is not None and self._melody_drag[3] == "move":
+            self._draw_trash(cr)
+
+    def _draw_trash(self, cr) -> None:
+        """The bin, and whether the pointer is in it."""
+        left, top, width, height = self._trash_rect()
+        armed = self._over_trash(self._melody_x, self._melody_y)
+
+        radius = 10.0
+        cr.new_sub_path()
+        for corner in range(4):
+            angle = corner * math.pi / 2.0
+            cr.arc(
+                left + radius + (width - 2 * radius) * (corner in (1, 2)),
+                top + radius + (height - 2 * radius) * (corner in (2, 3)),
+                radius,
+                angle - math.pi,
+                angle - math.pi / 2.0,
+            )
+        cr.close_path()
+        set_source(cr, PALETTE.trash_armed if armed else PALETTE.trash_face)
+        cr.fill_preserve()
+        set_source(cr, PALETTE.trash_armed_edge if armed else PALETTE.trash_edge)
+        cr.set_line_width(1.5)
+        cr.stroke()
+
+        icon = icons.themed(
+            "user-trash-full-symbolic" if armed else "user-trash-symbolic", 24
+        )
+        if icon is not None:
+            cr.save()
+            Gdk.cairo_set_source_pixbuf(
+                cr,
+                icon,
+                left + (width - icon.get_width()) / 2.0,
+                top + (height - icon.get_height()) / 2.0,
+            )
+            cr.paint()
+            cr.restore()
+
+    # -- drawing --------------------------------------------------------
+
+    def _draw_melody(self, cr, top: float, height: float, width: int) -> None:
+        """Each detected note as an oval: its span in time, a semitone tall."""
+        if self._melody is None or not len(self._melody):
+            return
+        rate = self.document.samplerate
+        notes = self._melody.notes
+        dragged = None
+        if self._melody_drag is not None:
+            notes = np.delete(notes, self._melody_drag[0], axis=0)
+            dragged = self._dragged_note()
+
+        visible = (notes[:, 0] < self.view.end / rate) & (
+            notes[:, 1] > self.view.start / rate
+        )
+        for start, end, number in notes[visible]:
+            frequency = A4_HZ * 2.0 ** ((number - A4_MIDI) / 12.0)
+            x0 = self.view.frame_to_x(start * rate)
+            x1 = self.view.frame_to_x(end * rate)
+            # A semitone tall: the width of the rounding that named it.
+            y0 = self._y_of(frequency * _SEMITONE_EDGE, top, height)
+            y1 = self._y_of(frequency / _SEMITONE_EDGE, top, height)
+            if y1 < top or y0 > top + height:
+                continue
+            self._oval(cr, x0, max(y0, top), max(x1 - x0, 2.0), max(y1 - y0, 2.0))
+
+        if dragged is not None:
+            start, end, number = dragged
+            frequency = A4_HZ * 2.0 ** ((number - A4_MIDI) / 12.0)
+            y0 = self._y_of(frequency * _SEMITONE_EDGE, top, height)
+            y1 = self._y_of(frequency / _SEMITONE_EDGE, top, height)
+            if top - height <= y0 <= top + 2 * height:
+                self._oval(
+                    cr,
+                    self.view.frame_to_x(start * rate),
+                    max(y0, top),
+                    max(self.view.frame_to_x(end * rate) - self.view.frame_to_x(start * rate), 2.0),
+                    max(y1 - y0, 2.0),
+                    PALETTE.melody_dragged,
+                )
+
+    @staticmethod
+    def _oval(cr, x: float, y: float, width: float, height: float, fill=None) -> None:
+        cr.save()
+        cr.translate(x + width / 2.0, y + height / 2.0)
+        cr.scale(max(width, 1.0) / 2.0, max(height, 1.0) / 2.0)
+        cr.arc(0.0, 0.0, 1.0, 0.0, 2.0 * math.pi)
+        cr.restore()
+        set_source(cr, fill or PALETTE.melody_note)
+        cr.fill_preserve()
+        set_source(cr, PALETTE.melody_edge)
+        cr.set_line_width(1.0)
+        cr.stroke()
 
     def _draw_overlay(self, cr, top: float, height: float, width: int) -> None:
         """Each note as a bar: its span in time, a quarter tone in pitch."""
@@ -507,6 +800,23 @@ class SpectrogramView(TimelineCanvas):
                 self._transpose_preview = 0.0
                 self.grab_focus()
                 return True
+            target = self._melody_target(event.x, event.y)
+            if target is not None:
+                index, mode = target
+                self._melody_drag = (
+                    index,
+                    tuple(self._melody.notes[index]),
+                    event.x,
+                    mode,
+                )
+                self._melody_x, self._melody_y = event.x, event.y
+                self.grab_focus()
+                self.queue_draw()
+                return True
+            if self._drawing and self._draw_note_at(event.x, event.y):
+                self.grab_focus()
+                self.queue_draw()
+                return True
             if self._overlay_note_at(event.x, event.y):
                 # Taking hold of the notes slides them in time; the selection
                 # is still there for every other pixel of the canvas.
@@ -524,6 +834,10 @@ class SpectrogramView(TimelineCanvas):
         if self._transpose_from is not None:
             self._transpose_to(event.y)
             return True
+        if self._melody_drag is not None:
+            self._melody_x, self._melody_y = event.x, event.y
+            self.queue_draw()
+            return True
         if self._offset_drag is not None:
             self._drag_x = event.x
             self.queue_draw()
@@ -538,6 +852,13 @@ class SpectrogramView(TimelineCanvas):
                 self.view.x_to_frame(event.x),
                 self.frequency_under(event.y),
             )
+            return True
+        target = self._melody_target(event.x, event.y)
+        if target is not None:
+            self._set_cursor_name("col-resize" if target[1] != "move" else "grab")
+            return True
+        if self._drawing:
+            self._set_cursor_name("crosshair")
             return True
         if self._overlay_note_at(event.x, event.y):
             self._set_cursor_name("grab")
@@ -560,6 +881,12 @@ class SpectrogramView(TimelineCanvas):
             self._transpose_preview = 0.0
             self.queue_draw()
             self.emit("transpose-requested", semitones)
+            return True
+        if self._melody_drag is not None and event.button == 1:
+            self._melody_x, self._melody_y = event.x, event.y
+            edited = self._finish_melody_drag()
+            self.queue_draw()
+            self.emit("melody-edited", edited)
             return True
         if self._offset_drag is not None and event.button == 1:
             self._drag_x = event.x
@@ -591,6 +918,7 @@ class SpectrogramView(TimelineCanvas):
         elif self._building:
             self._draw_progress(cr, top, height, width)
 
+        self._draw_melody(cr, top, height, width)
         self._draw_overlay(cr, top, height, width)
         self._draw_frequency_grid(cr, top, height, width)
         self._draw_note_names(cr, top, height, width)

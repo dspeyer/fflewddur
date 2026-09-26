@@ -33,6 +33,14 @@ def image_for(name: str, size=Gtk.IconSize.LARGE_TOOLBAR) -> Gtk.Image | None:
     return None if pixbuf is None else Gtk.Image.new_from_pixbuf(pixbuf)
 
 
+def themed(name: str, size: int):
+    """A themed icon as a pixbuf, or None if this theme has not got it."""
+    try:
+        return Gtk.IconTheme.get_default().load_icon(name, size, 0)
+    except Exception:
+        return None
+
+
 def _with_plus(base_name: str, size: int):
     """The themed icon `base_name` with a plus badge in the bottom corner."""
     try:

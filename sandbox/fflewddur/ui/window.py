@@ -12,8 +12,10 @@ from gi.repository import Gio, GLib, Gtk
 from .. import APP_NAME
 from ..core import audio_io
 from ..core.document import AudioDocument
+from ..core.lilypond import to_lilypond
 from ..core.midi import MidiError, read_midi
 from ..dsp.align import best_offset
+from ..dsp.melody import detect_melody, render_melody
 from ..dsp.pitch import pitch_shift
 from ..dsp.tuning import estimate_offset
 from ..dsp import EFFECTS_BY_ID
@@ -50,6 +52,8 @@ class MainWindow(Gtk.ApplicationWindow):
         # Transposing by dragging is a mode, and window-wide like the
         # waveform toggle, so tabs behave the same way.
         self._transpose_dragging = False
+        # Drawing notes is the other mode that claims the plain drag.
+        self._drawing_notes = False
 
         self._build_ui()
         self._create_actions()
@@ -146,6 +150,9 @@ class MainWindow(Gtk.ApplicationWindow):
             "paste-combine": self._on_paste_combine,
             "delete": self._on_delete,
             "trim": self._on_trim,
+            "detect-melody": self._on_detect_melody,
+            "clear-melody": self._on_clear_melody,
+            "export-lilypond": self._on_export_lilypond,
             "transpose-numeric": self._on_transpose_numeric,
             "transpose-snap": self._on_transpose_snap,
             "open-midi": self._on_open_midi,
@@ -154,6 +161,7 @@ class MainWindow(Gtk.ApplicationWindow):
             "select-all": self._on_select_all,
             "select-none": self._on_select_none,
             "play": self._on_play,
+            "play-notes": self._on_play_notes,
             "pause": self._on_pause,
             "stop": self._on_stop,
             "go-start": self._on_go_start,
@@ -184,6 +192,12 @@ class MainWindow(Gtk.ApplicationWindow):
         drag_action.connect("change-state", self._on_transpose_drag_mode)
         self.add_action(drag_action)
 
+        draw_action = Gio.SimpleAction.new_stateful(
+            "draw-notes", None, GLib.Variant("b", False)
+        )
+        draw_action.connect("change-state", self._on_draw_notes_mode)
+        self.add_action(draw_action)
+
     def _update_actions(self) -> None:
         editor = self.current_editor
         doc = editor.document if editor else None
@@ -207,6 +221,10 @@ class MainWindow(Gtk.ApplicationWindow):
             "select-all": has_audio,
             "select-none": has_selection,
             "play": has_audio,
+            "play-notes": bool(
+                editor is not None and editor.melody is not None
+                and len(editor.melody)
+            ),
             "pause": self.playback.is_playing,
             "stop": self.playback.is_playing,
             "go-start": has_doc,
@@ -218,6 +236,12 @@ class MainWindow(Gtk.ApplicationWindow):
             "effect": has_audio,
             "show-waveform": has_doc,
             "open-midi": has_doc,
+            "detect-melody": has_audio,
+            "draw-notes": has_audio,
+            "clear-melody": bool(editor is not None and editor.melody is not None),
+            "export-lilypond": bool(
+                editor is not None and editor.melody is not None and len(editor.melody)
+            ),
             "transpose-drag": has_audio,
             "transpose-numeric": has_audio,
             "transpose-snap": has_audio,
@@ -266,6 +290,7 @@ class MainWindow(Gtk.ApplicationWindow):
         editor.connect("overlay-changed", self._on_overlay_changed)
         editor.spectrogram.connect("transpose-requested", self._on_transpose_dragged)
         editor.spectrogram.set_transpose_mode(self._transpose_dragging)
+        editor.spectrogram.set_draw_notes(self._drawing_notes)
         document.connect("state-changed", lambda *_: self._on_document_state(editor))
         document.connect("selection-changed", lambda *_: self._update_actions())
         document.connect("data-changed", lambda *_: self._update_actions())
@@ -517,6 +542,54 @@ class MainWindow(Gtk.ApplicationWindow):
         )
 
     # ------------------------------------------------------------------
+    # Inspecting
+    # ------------------------------------------------------------------
+
+    def _on_detect_melody(self, *_args) -> None:
+        editor = self.current_editor
+        if editor is None:
+            return
+        cache = editor.spectrogram.analysis
+        if cache is None:
+            return  # still analysing; the lane says so
+        document = editor.document
+        start, end = document.selection_or_all()
+        editor.set_melody(detect_melody(cache, document.samplerate, start, end))
+        self._update_actions()
+
+    def _on_draw_notes_mode(self, action, state) -> None:
+        action.set_state(state)
+        self._drawing_notes = state.get_boolean()
+        if self._drawing_notes:
+            # Both modes want the plain drag; only one may have it.
+            self.change_action_state("transpose-drag", GLib.Variant("b", False))
+        for editor in self.editors:
+            editor.spectrogram.set_draw_notes(self._drawing_notes)
+
+    def _on_export_lilypond(self, *_args) -> None:
+        """Write the detected notes out as a score."""
+        editor = self.current_editor
+        if editor is None or editor.melody is None or not len(editor.melody):
+            return
+        document = editor.document
+        path = dialogs.choose_lilypond_path(self, document)
+        if path is None:
+            return
+        try:
+            path.write_text(
+                to_lilypond(editor.melody.notes, title=document.name),
+                encoding="utf-8",
+            )
+        except OSError as error:
+            dialogs.show_error(self, "Could not write the score", str(error))
+
+    def _on_clear_melody(self, *_args) -> None:
+        editor = self.current_editor
+        if editor is not None:
+            editor.set_melody(None)
+            self._update_actions()
+
+    # ------------------------------------------------------------------
     # Transposing
     # ------------------------------------------------------------------
 
@@ -534,8 +607,11 @@ class MainWindow(Gtk.ApplicationWindow):
     def _on_transpose_drag_mode(self, action, state) -> None:
         action.set_state(state)
         self._transpose_dragging = state.get_boolean()
+        if self._transpose_dragging:
+            self.change_action_state("draw-notes", GLib.Variant("b", False))
         for editor in self.editors:
             editor.spectrogram.set_transpose_mode(self._transpose_dragging)
+        editor.spectrogram.set_draw_notes(self._drawing_notes)
 
     def _on_transpose_dragged(self, _spectrogram, semitones: float) -> None:
         if abs(semitones) < 1e-9:
@@ -653,6 +729,35 @@ class MainWindow(Gtk.ApplicationWindow):
             if start >= document.n_frames:
                 start = 0
         self.playback.play(document, start, end)
+
+    def _on_play_notes(self, *_args) -> None:
+        """Play the detected notes as sine tones, over the document's clock."""
+        editor = self.current_editor
+        if editor is None or editor.melody is None or not len(editor.melody):
+            return
+        document = editor.document
+        rate = document.samplerate
+        notes = editor.melody.notes
+        # Everything the notes cover, rather than the whole file: after the
+        # last one there is nothing to hear.
+        first = max(0, int(notes[:, 0].min() * rate))
+        last = min(document.n_frames, int(editor.melody.duration * rate) + 1)
+
+        if document.has_selection:
+            start, end = document.selection
+            # Pause leaves the cursor inside the selection, so carry on from
+            # there rather than starting the selection over.
+            if start < document.cursor < end:
+                start = document.cursor
+        else:
+            start, end = document.cursor, last
+            # Sitting past the last note, play them all rather than nothing.
+            if start >= last:
+                start = first
+        if end <= start:
+            return
+        tones = render_melody(notes, rate, start, end - start, document.n_channels)
+        self.playback.play(document, start, end, audio=tones, origin=start)
 
     def _on_pause(self, *_args) -> None:
         """Stop, but leave the cursor under the playhead so Play resumes."""

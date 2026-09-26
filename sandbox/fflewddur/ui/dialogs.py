@@ -99,6 +99,35 @@ def choose_save_path(parent: Gtk.Window, document) -> Path | None:
         chooser.destroy()
 
 
+def choose_lilypond_path(parent: Gtk.Window, document) -> Path | None:
+    """Ask where to write a LilyPond score of the detected melody."""
+    chooser = Gtk.FileChooserDialog(
+        title="Export LilyPond",
+        transient_for=parent,
+        action=Gtk.FileChooserAction.SAVE,
+    )
+    chooser.add_buttons(
+        "_Cancel", Gtk.ResponseType.CANCEL, "_Export", Gtk.ResponseType.ACCEPT
+    )
+    chooser.set_do_overwrite_confirmation(True)
+    scores = Gtk.FileFilter()
+    scores.set_name("LilyPond files")
+    for pattern in ("*.ly", "*.LY"):
+        scores.add_pattern(pattern)
+    chooser.add_filter(scores)
+    every = Gtk.FileFilter()
+    every.set_name("All files")
+    every.add_pattern("*")
+    chooser.add_filter(every)
+    chooser.set_current_name(f"{document.name}.ly")
+    try:
+        if chooser.run() == Gtk.ResponseType.ACCEPT:
+            return Path(chooser.get_filename())
+        return None
+    finally:
+        chooser.destroy()
+
+
 def confirm_discard(parent: Gtk.Window, name: str) -> str:
     """Returns "save", "discard" or "cancel"."""
     dialog = Gtk.MessageDialog(

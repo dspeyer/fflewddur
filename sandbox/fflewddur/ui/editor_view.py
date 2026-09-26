@@ -66,6 +66,7 @@ class EditorView(Gtk.Box):
         self.overlay = None
         self.overlay_visible = True
         self.overlay_offset = 0.0
+        self.melody = None
         self._midi_updating = False
 
         self.ruler = TimeRuler(document, self.view)
@@ -85,6 +86,7 @@ class EditorView(Gtk.Box):
         for canvas in (self.waveform, self.spectrogram):
             canvas.connect("position-hovered", self._on_hover)
         self.spectrogram.connect("overlay-offset-changed", self._on_overlay_dragged)
+        self.spectrogram.connect("melody-edited", self._on_melody_edited)
         playback.connect("position-changed", self._on_playback_position)
         self._refresh_info()
         self.show_all()
@@ -328,6 +330,17 @@ class EditorView(Gtk.Box):
         self.overlay_visible = overlay is not None
         self.overlay_offset = 0.0
         self._apply_overlay()
+
+    def set_melody(self, melody) -> None:
+        """Show detected notes over the analysis, or None to clear them."""
+        self.melody = melody
+        self.spectrogram.set_melody(melody)
+        self.emit("overlay-changed")
+
+    def _on_melody_edited(self, _spectrogram, melody) -> None:
+        """A note was dragged or binned; the canvas has already redrawn."""
+        self.melody = melody
+        self.emit("overlay-changed")
 
     def set_overlay_visible(self, visible: bool) -> None:
         self.overlay_visible = bool(visible)
