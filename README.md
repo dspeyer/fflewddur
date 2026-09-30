@@ -56,18 +56,22 @@ analysing sooner.
   line is a doubling of the one below, so the ladder is the same wherever you
   put the band, and it is labelled by what it means rather than to the digit:
   2¹⁰ Hz reads `1 kHz`, not `1.02 kHz`. Inside the band there is room for
-  every natural, with a line across the image at every C. Outside there is
-  room for one note an octave, and that is the A: `32 Hz`, `A0`, `64 Hz`,
-  `A1`, … `16 kHz`, `A9`. Names and numbers all begin at the same left margin,
-  so the axis has one straight edge.
+  every natural. Outside there is room for one note an octave, and that is the
+  A: `32 Hz`, `A0`, `64 Hz`, `A1`, … `16 kHz`, `A9`. Names and numbers all
+  begin at the same left margin, so the axis has one straight edge.
 
-  A rather than C out there because of where it falls. Every power of two is
-  262 cents above the A below it — five pixels of the 24 an octave gets
-  outside the band — and a frequency is printed above its own line while a
-  note is printed below its own, so the two clear each other and can share the
-  margin. C sits 38 cents from those same lines, under a pixel, and cannot.
-  An A gets a tick rather than a line of its own, since a second ladder of
-  full-width rules five pixels off the first reads as a stripe.
+  Those numbers own every horizontal rule on the picture; a note gets a tick
+  at the margin and nothing more. There is no room for a second ladder of
+  rules: a power of two is 38 cents from the nearest C and 262 cents from the
+  nearest A, which outside the band is under a pixel and five pixels
+  respectively, so a line per note would either double every rule or fringe
+  it. One rule an octave is also all the picture can carry before the grid
+  starts competing with what is drawn on it.
+
+  A rather than C outside for the same arithmetic read the other way. A
+  frequency is printed above its own line and a note below its own, so at five
+  pixels apart the two labels clear each other and can share the margin; at
+  one pixel they could not.
 
   Inside the band they cannot all clear each other — a natural every 8 px
   against a number every 96 means something is always in the way, and a power

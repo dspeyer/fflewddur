@@ -1023,7 +1023,7 @@ class SpectrogramView(TimelineCanvas):
         self._draw_melody(cr, top, height, width)
         self._draw_overlay(cr, top, height, width)
         self._draw_frequency_grid(cr, top, height, width)
-        self._draw_note_names(cr, top, height, width)
+        self._draw_note_names(cr, top, height)
         self._draw_foi_handles(cr, top, height, width)
         self._draw_channel_label(cr, channel, top, width)
         if self._transpose_preview and channel == 0:
@@ -1132,19 +1132,21 @@ class SpectrogramView(TimelineCanvas):
             cr.move_to(_NOTE_TICK_PX + 3, round(y) + 3)
             cr.show_text(note_name(midi))
 
-    def _draw_note_names(self, cr, top: float, height: float, width: int) -> None:
-        """Name the naturals inside the band, C by C across the whole lane.
+    def _draw_note_names(self, cr, top: float, height: float) -> None:
+        """Name the naturals inside the band, a tick apiece.
 
         The dense rows are there to tell notes apart, so the band gets a
-        musical ruler rather than the kHz one.  Only C is worth a line across
-        the image; the rest are ticks, and the names drop out if the lane is
-        squeezed too small to read them.
+        musical ruler rather than a numeric one.  No lines across the image:
+        the frequency ticks already rule the lane an octave at a time, and a
+        C is never more than 38 cents from one of them, so a line per C would
+        double every rule the eye has to read past.  The names drop out if the
+        lane is squeezed too small to read them.
 
         Names and frequencies both start at the left margin, which means that
-        once an octave, where a round number falls between a B and the C above
-        it, they print over each other.  Deliberate: the alternative is a
-        second column, and one straight edge down the axis is worth more than
-        the handful of collisions it costs.
+        once an octave, where a round number falls just under a C, they print
+        over each other.  Deliberate: the alternative is a second column, and
+        one straight edge down the axis is worth more than the handful of
+        collisions it costs.
         """
         notes = white_keys_between(*self._foi)
         if not notes:
@@ -1165,11 +1167,6 @@ class SpectrogramView(TimelineCanvas):
             y = self._y_of(frequency, top, height)
             if not top <= y <= top + height:
                 continue
-            if name.startswith("C"):
-                set_source(cr, PALETTE.grid_line)
-                cr.move_to(0, round(y) + 0.5)
-                cr.line_to(width, round(y) + 0.5)
-                cr.stroke()
             set_source(cr, PALETTE.note_tick)
             cr.rectangle(0, round(y), _NOTE_TICK_PX, 1)
             cr.fill()
