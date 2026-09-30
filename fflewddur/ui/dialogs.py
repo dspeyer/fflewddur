@@ -9,23 +9,31 @@ from gi.repository import Gtk
 
 from .. import APP_NAME, __version__
 from ..core.audio_io import AUDIO_EXTENSIONS
+from ..core.notes_io import NOTES_SUFFIX
 from ..core.util import format_shift
 from ..dsp import effects
 from ..diagnostics import system_report
 
 
-def _add_filters(chooser: Gtk.FileChooser) -> None:
-    audio = Gtk.FileFilter()
-    audio.set_name("Audio files")
-    for extension in AUDIO_EXTENSIONS:
-        audio.add_pattern(f"*{extension}")
-        audio.add_pattern(f"*{extension.upper()}")
-    chooser.add_filter(audio)
-
+def _add_filter(chooser: Gtk.FileChooser, name: str, *patterns: str) -> None:
     every = Gtk.FileFilter()
-    every.set_name("All files")
-    every.add_pattern("*")
+    every.set_name(name)
+    for pattern in patterns:
+        every.add_pattern(pattern)
     chooser.add_filter(every)
+
+
+def _add_everything_filter(chooser: Gtk.FileChooser) -> None:
+    """Always last: a filter is a hint, never a rule about what may be opened."""
+    _add_filter(chooser, "All files", "*")
+
+
+def _add_filters(chooser: Gtk.FileChooser) -> None:
+    patterns = []
+    for extension in AUDIO_EXTENSIONS:
+        patterns += [f"*{extension}", f"*{extension.upper()}"]
+    _add_filter(chooser, "Audio files", *patterns)
+    _add_everything_filter(chooser)
 
 
 def choose_open_paths(parent: Gtk.Window) -> list[Path]:
@@ -58,15 +66,10 @@ def choose_midi_path(parent: Gtk.Window) -> Path | None:
     chooser.add_buttons(
         "_Cancel", Gtk.ResponseType.CANCEL, "_Open", Gtk.ResponseType.ACCEPT
     )
-    midi = Gtk.FileFilter()
-    midi.set_name("MIDI files")
-    for pattern in ("*.mid", "*.MID", "*.midi", "*.MIDI", "*.smf"):
-        midi.add_pattern(pattern)
-    chooser.add_filter(midi)
-    every = Gtk.FileFilter()
-    every.set_name("All files")
-    every.add_pattern("*")
-    chooser.add_filter(every)
+    _add_filter(
+        chooser, "MIDI files", "*.mid", "*.MID", "*.midi", "*.MIDI", "*.smf"
+    )
+    _add_everything_filter(chooser)
     try:
         if chooser.run() == Gtk.ResponseType.ACCEPT:
             return Path(chooser.get_filename())
@@ -110,16 +113,54 @@ def choose_lilypond_path(parent: Gtk.Window, document) -> Path | None:
         "_Cancel", Gtk.ResponseType.CANCEL, "_Export", Gtk.ResponseType.ACCEPT
     )
     chooser.set_do_overwrite_confirmation(True)
-    scores = Gtk.FileFilter()
-    scores.set_name("LilyPond files")
-    for pattern in ("*.ly", "*.LY"):
-        scores.add_pattern(pattern)
-    chooser.add_filter(scores)
-    every = Gtk.FileFilter()
-    every.set_name("All files")
-    every.add_pattern("*")
-    chooser.add_filter(every)
+    _add_filter(chooser, "LilyPond files", "*.ly", "*.LY")
+    _add_everything_filter(chooser)
     chooser.set_current_name(f"{document.name}.ly")
+    try:
+        if chooser.run() == Gtk.ResponseType.ACCEPT:
+            return Path(chooser.get_filename())
+        return None
+    finally:
+        chooser.destroy()
+
+
+def _add_notes_filter(chooser: Gtk.FileChooser) -> None:
+    _add_filter(chooser, "Note files", f"*{NOTES_SUFFIX}", "*.json", "*.JSON")
+    _add_everything_filter(chooser)
+
+
+def choose_notes_open_path(parent: Gtk.Window) -> Path | None:
+    """Ask for a set of notes to lay over the analysis."""
+    chooser = Gtk.FileChooserDialog(
+        title="Import Notes",
+        transient_for=parent,
+        action=Gtk.FileChooserAction.OPEN,
+    )
+    chooser.add_buttons(
+        "_Cancel", Gtk.ResponseType.CANCEL, "_Import", Gtk.ResponseType.ACCEPT
+    )
+    _add_notes_filter(chooser)
+    try:
+        if chooser.run() == Gtk.ResponseType.ACCEPT:
+            return Path(chooser.get_filename())
+        return None
+    finally:
+        chooser.destroy()
+
+
+def choose_notes_save_path(parent: Gtk.Window, document) -> Path | None:
+    """Ask where to write the notes found on `document`."""
+    chooser = Gtk.FileChooserDialog(
+        title="Export Notes",
+        transient_for=parent,
+        action=Gtk.FileChooserAction.SAVE,
+    )
+    chooser.add_buttons(
+        "_Cancel", Gtk.ResponseType.CANCEL, "_Export", Gtk.ResponseType.ACCEPT
+    )
+    chooser.set_do_overwrite_confirmation(True)
+    _add_notes_filter(chooser)
+    chooser.set_current_name(f"{document.name}{NOTES_SUFFIX}")
     try:
         if chooser.run() == Gtk.ResponseType.ACCEPT:
             return Path(chooser.get_filename())

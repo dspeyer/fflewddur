@@ -19,6 +19,8 @@ ACCELERATORS = {
     "win.save-as": ["<Control><Shift>s"],
     "win.close-tab": ["<Control>w"],
     "win.open-midi": ["<Control>m"],
+    "win.import-notes": ["<Control>i"],
+    "win.export-notes": ["<Control><Shift>i"],
     "win.undo": ["<Control>z"],
     "win.redo": ["<Control><Shift>z", "<Control>y"],
     "win.cut": ["<Control>x"],
@@ -96,6 +98,17 @@ def build_menubar() -> Gio.Menu:
     )
     file_menu.append_section(
         None, _section(("_Save", "win.save"), ("Save _As…", "win.save-as"))
+    )
+    # "Open Notes" and "Save Notes" would both want N, which New has, and both
+    # would read as though the notes were the document.  Import and Export say
+    # what these are — a second file beside the audio — and leave the letters
+    # free, which is the same trade Export LilyPond already makes.
+    file_menu.append_section(
+        None,
+        _section(
+            ("_Import Notes…", "win.import-notes"),
+            ("_Export Notes…", "win.export-notes"),
+        ),
     )
     file_menu.append_section(None, _section(("_Close Tab", "win.close-tab")))
     file_menu.append_section(None, _section(("_Quit", "app.quit")))

@@ -14,6 +14,7 @@ from ..core import audio_io
 from ..core.document import AudioDocument
 from ..core.lilypond import to_lilypond
 from ..core.midi import MidiError, read_midi
+from ..core.notes_io import NotesError, read_notes, write_notes
 from ..dsp.align import best_offset
 from ..dsp.melody import detect_melody, render_melody
 from ..dsp.pitch import pitch_shift
@@ -153,6 +154,8 @@ class MainWindow(Gtk.ApplicationWindow):
             "detect-melody": self._on_detect_melody,
             "clear-melody": self._on_clear_melody,
             "export-lilypond": self._on_export_lilypond,
+            "import-notes": self._on_import_notes,
+            "export-notes": self._on_export_notes,
             "transpose-numeric": self._on_transpose_numeric,
             "transpose-snap": self._on_transpose_snap,
             "open-midi": self._on_open_midi,
@@ -204,6 +207,9 @@ class MainWindow(Gtk.ApplicationWindow):
         has_doc = doc is not None
         has_selection = bool(doc and doc.has_selection)
         has_audio = bool(doc and doc.n_frames)
+        has_notes = bool(
+            editor is not None and editor.melody is not None and len(editor.melody)
+        )
 
         enabled = {
             "save": has_doc and doc.is_dirty,
@@ -221,10 +227,7 @@ class MainWindow(Gtk.ApplicationWindow):
             "select-all": has_audio,
             "select-none": has_selection,
             "play": has_audio,
-            "play-notes": bool(
-                editor is not None and editor.melody is not None
-                and len(editor.melody)
-            ),
+            "play-notes": has_notes,
             "pause": self.playback.is_playing,
             "stop": self.playback.is_playing,
             "go-start": has_doc,
@@ -239,9 +242,11 @@ class MainWindow(Gtk.ApplicationWindow):
             "detect-melody": has_audio,
             "draw-notes": has_audio,
             "clear-melody": bool(editor is not None and editor.melody is not None),
-            "export-lilypond": bool(
-                editor is not None and editor.melody is not None and len(editor.melody)
-            ),
+            "export-lilypond": has_notes,
+            # Notes are read in seconds from the start of a document, so there
+            # has to be one for them to be read against.
+            "import-notes": has_doc,
+            "export-notes": has_notes,
             "transpose-drag": has_audio,
             "transpose-numeric": has_audio,
             "transpose-snap": has_audio,
@@ -582,6 +587,36 @@ class MainWindow(Gtk.ApplicationWindow):
             )
         except OSError as error:
             dialogs.show_error(self, "Could not write the score", str(error))
+
+    def _on_import_notes(self, *_args) -> None:
+        """Read a set of notes back in, replacing whatever is shown."""
+        editor = self.current_editor
+        if editor is None:
+            return
+        path = dialogs.choose_notes_open_path(self)
+        if path is None:
+            return
+        try:
+            notes = read_notes(path)
+        except (NotesError, OSError) as error:
+            dialogs.show_error(self, "Could not open the notes", str(error))
+            return
+        editor.set_melody(notes)
+        self._update_actions()
+
+    def _on_export_notes(self, *_args) -> None:
+        """Write the notes out, exactly as they are, to be read back later."""
+        editor = self.current_editor
+        if editor is None or editor.melody is None or not len(editor.melody):
+            return
+        document = editor.document
+        path = dialogs.choose_notes_save_path(self, document)
+        if path is None:
+            return
+        try:
+            write_notes(path, editor.melody, source=document.path or document.name)
+        except OSError as error:
+            dialogs.show_error(self, "Could not write the notes", str(error))
 
     def _on_clear_melody(self, *_args) -> None:
         editor = self.current_editor

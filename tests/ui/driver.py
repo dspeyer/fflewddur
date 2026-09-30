@@ -1590,6 +1590,148 @@ def _(app, win):
     check(not win.lookup_action("play-notes").get_enabled(), "greyed again")
 
 
+def menu_labels(model, path=()):
+    """Every (path, label) in a menu model, sections flattened into their menu."""
+    from gi.repository import Gio
+
+    found = []
+    for index in range(model.get_n_items()):
+        label = model.get_item_attribute_value(index, "label", None)
+        text = label.get_string() if label is not None else None
+        section = model.get_item_link(index, Gio.MENU_LINK_SECTION)
+        submenu = model.get_item_link(index, Gio.MENU_LINK_SUBMENU)
+        if section is not None:
+            found += menu_labels(section, path)
+        elif submenu is not None:
+            found += menu_labels(submenu, path + (text,))
+        elif text is not None:
+            found.append((path, text))
+    return found
+
+
+@step("25p-notes-saved-and-read-back")
+def _(app, win):
+    import json
+    import fflewddur.ui.dialogs as dialogs
+    from fflewddur.core.midi import MidiOverlay
+
+    editor = win.current_editor
+    if editor.melody is not None:
+        act(win, "clear-melody")
+    settle(win)
+    check(not win.lookup_action("export-notes").get_enabled(),
+          "Export Notes is greyed with no notes to write")
+    check(win.lookup_action("import-notes").get_enabled(),
+          "but Import Notes is live, being one of the ways notes get there")
+
+    # Both live in the File menu, with first-letter mnemonics nothing else in
+    # that menu has claimed.
+    in_file = [text for path, text in menu_labels(MENUS.build_menubar())
+               if path == ("_File",)]
+    check("_Import Notes…" in in_file and "_Export Notes…" in in_file,
+          f"both sit in the File menu: {in_file}")
+    keys = [text[text.index("_") + 1].lower() for text in in_file if "_" in text]
+    check(len(keys) == len(set(keys)), f"File's mnemonics are still unique: {keys}")
+
+    tune = [(0.25, 0.75, 57.0), (1.0, 1.6, 64.0), (2.0, 2.5, 69.0)]
+    editor.set_melody(MidiOverlay(tune))
+    settle(win)
+    check(win.lookup_action("export-notes").get_enabled(), "and live once there are")
+
+    written = SCRATCH / "exported.notes.json"
+    if written.exists():
+        written.unlink()
+    original_save = dialogs.choose_notes_save_path
+    dialogs.choose_notes_save_path = lambda parent, document: written
+    try:
+        act(win, "export-notes")
+        settle(win)
+    finally:
+        dialogs.choose_notes_save_path = original_save
+
+    check(written.exists(), "it wrote the file")
+    saved = json.loads(written.read_text())
+    check(saved.get("format") == "fflewddur-notes", f"stamped: {saved.get('format')}")
+    check(len(saved.get("notes", [])) == len(tune),
+          f"with all {len(tune)} notes: {saved.get('notes')}")
+    check(saved["notes"][0] == {"start": 0.25, "end": 0.75, "pitch": 57},
+          f"spelled out as start, end and pitch: {saved['notes'][0]}")
+    check(str(win.current_editor.document.name) in str(saved.get("source", "")),
+          f"naming the audio they came off: {saved.get('source')!r}")
+
+    # Now throw them away and read the file: what comes back is what was drawn.
+    act(win, "clear-melody")
+    settle(win)
+    check(editor.melody is None, "notes cleared")
+
+    original_open = dialogs.choose_notes_open_path
+    dialogs.choose_notes_open_path = lambda parent: written
+    try:
+        act(win, "import-notes")
+        settle(win)
+    finally:
+        dialogs.choose_notes_open_path = original_open
+
+    check(editor.melody is not None and len(editor.melody) == len(tune),
+          f"reading it back restored {len(tune)} notes")
+    if editor.melody is not None and len(editor.melody) == len(tune):
+        worst = max(abs(a - b) for note, want in zip(editor.melody.notes, tune)
+                    for a, b in zip(note, want))
+        check(worst < 1e-6, f"unchanged to the microsecond: off by {worst}")
+    check(editor.spectrogram.melody is editor.melody,
+          "and the canvas is drawing them")
+    check(win.lookup_action("play-notes").get_enabled()
+          and win.lookup_action("export-lilypond").get_enabled(),
+          "so they can be played and turned into a score like any others")
+
+    # Rubbish is refused, and what is on screen is left alone.
+    bad = SCRATCH / "not-notes.json"
+    bad.write_text("{ this is not notes at all")
+    complaints = []
+    original_error = dialogs.show_error
+    dialogs.choose_notes_open_path = lambda parent: bad
+    dialogs.show_error = lambda parent, primary, secondary="": complaints.append(primary)
+    try:
+        act(win, "import-notes")
+        settle(win)
+    finally:
+        dialogs.choose_notes_open_path = original_open
+        dialogs.show_error = original_error
+    check(complaints, f"a file that is not notes says so: {complaints}")
+    check(editor.melody is not None and len(editor.melody) == len(tune),
+          "and leaves the notes that were already there")
+
+    # A refused chooser writes nothing and changes nothing.
+    gone = SCRATCH / "not-written.notes.json"
+    dialogs.choose_notes_save_path = lambda parent, document: None
+    dialogs.choose_notes_open_path = lambda parent: None
+    try:
+        act(win, "export-notes")
+        act(win, "import-notes")
+        settle(win)
+    finally:
+        dialogs.choose_notes_save_path = original_save
+        dialogs.choose_notes_open_path = original_open
+    check(not gone.exists(), "cancelling Export writes nothing")
+    check(editor.melody is not None and len(editor.melody) == len(tune),
+          "and cancelling Import keeps the notes")
+
+    act(win, "clear-melody")
+    settle(win)
+    check(not win.lookup_action("export-notes").get_enabled(), "greyed again")
+
+    # Read them once more and leave them up, so this step's screenshot shows
+    # notes that came off disk rather than an empty lane.
+    dialogs.choose_notes_open_path = lambda parent: written
+    try:
+        act(win, "import-notes")
+        settle(win)
+    finally:
+        dialogs.choose_notes_open_path = original_open
+    check(editor.melody is not None and len(editor.melody) == len(tune),
+          "and they can be read again")
+
+
 @step("26-waveform-off")
 def _(app, win):
     act(win, "show-waveform")

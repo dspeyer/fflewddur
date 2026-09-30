@@ -122,6 +122,19 @@ analysing sooner.
   grows overtones, ramped in gradually: small speakers reproduce almost
   nothing down there, and a pure tone gives the ear nothing to reconstruct
   the pitch from.
+- File ▸ Import Notes… and Export Notes… (Ctrl+I and Ctrl+Shift+I, Export
+  greyed until there are notes) — the set of notes as a JSON file of its own,
+  so an evening of correcting a detection is not lost when the tab closes. It
+  is the data structure spelled out: a start, an end and a pitch per note,
+  seconds and MIDI note numbers, one note per line so that two takes of the
+  same tune can be diffed. Called Import and Export rather than Open and Save
+  because the notes are a second file beside the audio and not the document —
+  and because Open Notes would want the N that New has. The reader is more
+  forgiving than the writer: unknown keys are ignored, a note may be three
+  numbers in a row, and a bare list with no wrapper at all is accepted, so a
+  file written by a script works. LilyPond export rounds a performance to note
+  values, which is what a score is for and the enemy of ever getting the
+  performance back; this keeps what was actually there.
 - Lining the overlay up: take hold of any note bar and drag sideways. The notes
   follow the pointer at a lower opacity, so you can see what is underneath
   while you aim; letting go commits, and the offset is shown beside the name.
@@ -180,6 +193,8 @@ fflewddur/
     peaks.py        multi-resolution min/max pyramid for drawing
     audio_io.py     libsndfile load/save
     midi.py         Standard MIDI files, reduced to notes on a timeline
+    notes_io.py     a set of notes as JSON, written strictly and read loosely
+    lilypond.py     the same notes as a score: beats, note values, rests
     playback.py     engine interface + sounddevice and silent backends
     clipboard.py    the audio clipboard
   dsp/
@@ -336,6 +351,7 @@ python3 tests/test_pitch.py         # transposition, measured not assumed
 python3 tests/test_tuning.py        # tuning estimation, including the round trip
 python3 tests/test_melody.py        # detection, on synthesised playing
 python3 tests/test_lilypond.py      # notes to notation
+python3 tests/test_notes_io.py      # the notes file, and what it refuses
 # or: pytest tests/
 ```
 
