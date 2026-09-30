@@ -67,6 +67,7 @@ class EditorView(Gtk.Box):
         self.overlay_visible = True
         self.overlay_offset = 0.0
         self.melody = None
+        self.use_flats = False
         self._midi_updating = False
 
         self.ruler = TimeRuler(document, self.view)
@@ -292,8 +293,18 @@ class EditorView(Gtk.Box):
             return
         text = row_time(frame, self.document.samplerate)
         if frequency > 0:
-            text += f" · {format_hz(frequency)} · {describe_pitch(frequency)}"
+            text += (
+                f" · {format_hz(frequency)}"
+                f" · {describe_pitch(frequency, self.use_flats)}"
+            )
         self.cursor_label.set_text(text)
+
+    def set_use_flats(self, flats: bool) -> None:
+        """Spell black notes as flats rather than sharps, here and on the canvas."""
+        self.use_flats = bool(flats)
+        self.spectrogram.set_use_flats(self.use_flats)
+        # The readout is rewritten on the next pointer move; the cursor line
+        # it falls back to has no pitch in it, so there is nothing to redo.
 
     # ------------------------------------------------------------------
     # Zoom, driven by window actions

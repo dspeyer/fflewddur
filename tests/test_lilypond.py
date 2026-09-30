@@ -154,6 +154,25 @@ def test_the_black_keys_are_sharps():
 
 
 @test
+def test_the_black_keys_can_be_flats_instead():
+    assert [spell_pitch(n, flats=True) for n in range(60, 72)] == [
+        "c'", "des'", "d'", "ees'", "e'", "f'",
+        "ges'", "g'", "aes'", "a'", "bes'", "b'",
+    ]
+
+
+@test
+def test_the_score_is_spelled_the_way_it_was_asked_for():
+    """Whatever the window is showing on screen, the export says the same."""
+    notes = [(0.0, 0.5, 61), (0.5, 1.0, 63), (1.0, 1.5, 70)]
+    sharp = music(to_lilypond(notes))
+    flat = music(to_lilypond(notes, flats=True))
+    assert "cis" in sharp and "des" not in sharp, sharp
+    assert "des" in flat and "cis" not in flat, flat
+    assert "bes" in flat and "ais" in sharp, (flat, sharp)
+
+
+@test
 def test_a_pitch_between_two_names_takes_the_nearer():
     assert spell_pitch(60.4) == "c'"
     assert spell_pitch(60.6) == "cis'"

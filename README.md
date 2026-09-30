@@ -123,8 +123,8 @@ analysing sooner.
   to have been meant, and a note too long to spell is written tied. The file
   names the tempo it inferred, carries a treble or bass clef to suit the
   range, and leaves bar lines wherever 4/4 puts them, since no meter was
-  detected. Accidentals are spelled as sharps: without a key there is nothing
-  to say otherwise.
+  detected. Accidentals follow View ▸ Flat Note Names, since the question a
+  score asks is the one that menu item answers.
 - Detected notes can be corrected by hand. Drag the middle of one and it
   follows the pointer, its pitch snapping to named ones, with the name it has
   snapped to written big and translucent across the middle of it — a note is
@@ -205,6 +205,15 @@ analysing sooner.
   the spectrogram on a drag-to-resize split: one lane per channel, min/max
   envelope, per-sample view when you zoom past 1:1, clipping markers. Both
   canvases share one time axis, one selection and one playhead.
+- View ▸ Flat Note Names (off by default, which is sharps) — a black note has
+  two names and nothing here detects a key, which is the one thing that would
+  settle which to use, so it is your choice rather than a default dressed up
+  as an answer. Window-wide, like the waveform toggle, and it reaches
+  everything that names a black note: the pointer readout, the name written
+  across a note while it is dragged, and the LilyPond export, which would
+  otherwise hand you a score disagreeing with the screen it came from. The
+  naturals and the frequency axis are spelled the same either way and never
+  have to ask.
 - Mouse: drag to select, drag a selection edge to adjust it, shift-click to
   extend, wheel to scroll, ctrl-wheel to zoom at the pointer, auto-scroll when
   you drag past the edge.

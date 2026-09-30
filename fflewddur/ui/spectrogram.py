@@ -166,6 +166,7 @@ class SpectrogramView(TimelineCanvas):
         self._drawing = False
         self._melody_x = 0.0
         self._melody_y = 0.0
+        self._use_flats = False
         self._transpose_mode = False
         #: (lane top, lane height, row) of wherever the drag took hold.
         self._transpose_from: tuple[float, float, float] | None = None
@@ -271,6 +272,15 @@ class SpectrogramView(TimelineCanvas):
         centres = top + height - rows * height / self.analyzer.n_rows
         near = np.abs(centres - y) <= _MELODY_GRAB_PX
         return int(covering[np.argmax(near)]) if near.any() else None
+
+    def set_use_flats(self, flats: bool) -> None:
+        """Spell black notes as flats rather than sharps.
+
+        Only the dragged note's name is affected: the frequency axis names
+        naturals and As, which are spelled the same either way.
+        """
+        self._use_flats = bool(flats)
+        self.queue_draw()
 
     def set_draw_notes(self, enabled: bool) -> None:
         """While on, clicking bare spectrogram puts a note there."""
@@ -516,7 +526,7 @@ class SpectrogramView(TimelineCanvas):
         pixels tall — too small to read a name off, and the frequency axis is
         a long way to the left.  So the name goes where the eye already is.
         """
-        name = note_name(int(round(number)))
+        name = note_name(int(round(number)), self._use_flats)
         cr.save()
         cr.select_font_face("sans")
         cr.set_font_size(MELODY_NAME_PX)

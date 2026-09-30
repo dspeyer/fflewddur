@@ -386,6 +386,34 @@ def test_format_time_rolls_over_instead_of_printing_sixty():
     assert format_time(1000, 0) == "--"
 
 
+def test_black_notes_can_be_spelled_either_way():
+    from fflewddur.core.util import (
+        FLAT_NAMES,
+        SHARP_NAMES,
+        describe_pitch,
+        nearest_note,
+        note_name,
+    )
+
+    assert note_name(70) == "A#4"
+    assert note_name(70, flats=True) == "Bb4"
+    assert nearest_note(466.16, flats=True) == "Bb4"
+    assert describe_pitch(466.1638, flats=True) == "Bb4 +0¢"
+
+    # The naturals do not move, which is why the frequency axis never has to
+    # ask which spelling is in force.
+    for midi in (60, 62, 64, 65, 67, 69, 71):
+        assert note_name(midi) == note_name(midi, flats=True), midi
+
+    # Every black note has a name in both tables, and they differ.
+    black = [i for i in range(12) if SHARP_NAMES[i] != FLAT_NAMES[i]]
+    assert black == [1, 3, 6, 8, 10], black
+    assert [FLAT_NAMES[i] for i in black] == ["Db", "Eb", "Gb", "Ab", "Bb"]
+
+    # Same width either way, which is what lets the readout keep a fixed size.
+    assert all(len(SHARP_NAMES[i]) == len(FLAT_NAMES[i]) for i in range(12))
+
+
 def test_nearest_note_names_the_closest_semitone():
     from fflewddur.core.util import nearest_note
 

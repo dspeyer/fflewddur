@@ -55,8 +55,12 @@ SAME_LENGTH = 1.3
 #: running an older LilyPond.
 VERSION = "2.18.0"
 
-#: Spelled with sharps, which is what you get without knowing the key.
-NAMES = ("c", "cis", "d", "dis", "e", "f", "fis", "g", "gis", "a", "ais", "b")
+#: Nothing here detects a key, which is the one thing that would settle how to
+#: spell a black note, so the caller says which it wants and the default is
+#: sharps.  LilyPond's own names: -is for a sharp, -es for a flat, with the
+#: two irregular ones (ees, aes) as LilyPond writes them.
+SHARP_NAMES = ("c", "cis", "d", "dis", "e", "f", "fis", "g", "gis", "a", "ais", "b")
+FLAT_NAMES = ("c", "des", "d", "ees", "e", "f", "ges", "g", "aes", "a", "bes", "b")
 
 
 def beat_of(notes) -> float:
@@ -104,21 +108,25 @@ def spell_duration(beats: float) -> list[str]:
     return spelled
 
 
-def spell_pitch(number: float) -> str:
+def spell_pitch(number: float, flats: bool = False) -> str:
     """A MIDI note number as LilyPond spells it, in absolute octaves."""
     whole = int(round(number))
-    name = NAMES[whole % 12]
+    name = (FLAT_NAMES if flats else SHARP_NAMES)[whole % 12]
     # LilyPond's c' is middle C, which is MIDI 60; plain c is the octave
     # below it.
     octave = whole // 12 - 4
     return name + ("'" * octave if octave > 0 else "," * -octave)
 
 
-def to_lilypond(notes, title: str = "", beat: float | None = None) -> str:
+def to_lilypond(
+    notes, title: str = "", beat: float | None = None, flats: bool = False
+) -> str:
     """A LilyPond score for `notes`, as (start, end, midi) in seconds.
 
     `beat` overrides the note length taken to be a quarter; without one it is
-    whatever length is commonest.
+    whatever length is commonest.  `flats` spells the black notes as flats
+    rather than sharps — the same choice View ▸ Flat Note Names makes for what
+    goes on screen, so a score agrees with the window it came from.
     """
     notes = sorted((float(a), float(b), float(n)) for a, b, n in notes)
     beat = beat_of(notes) if beat is None else float(beat)
@@ -131,7 +139,7 @@ def to_lilypond(notes, title: str = "", beat: float | None = None) -> str:
         gap = (start - previous_end) / beat
         if gap >= LEAST_REST:
             written.extend(f"r{value}" for value in spell_duration(gap))
-        pitch = spell_pitch(number)
+        pitch = spell_pitch(number, flats)
         values = spell_duration((end - start) / beat)
         written.append("~ ".join(f"{pitch}{value}" for value in values))
         previous_end = end

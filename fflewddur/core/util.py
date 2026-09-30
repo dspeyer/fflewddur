@@ -39,23 +39,30 @@ def format_hz(frequency: float) -> str:
 A4_HZ = 440.0
 A4_MIDI = 69
 
-#: Semitone within the octave -> name.  Sharps, by convention.
-NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+#: Semitone within the octave -> name.  A black note has two of them and
+#: nothing here knows the key, which is the one thing that would settle which
+#: to use — so it is the reader's choice, and every function that names a note
+#: takes a `flats` flag.  Sharps are the default only because something has to
+#: be.  The naturals are spelled the same either way, so anything naming only
+#: those (`white_keys_between`, the frequency axis) never has to ask.
+SHARP_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+FLAT_NAMES = ("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
 
 #: Which of those are the naturals — the white keys of a keyboard.
 WHITE_KEYS = frozenset((0, 2, 4, 5, 7, 9, 11))
 
 
-def note_name(midi: int) -> str:
-    """"A4" for MIDI 69, "A#4" for 70."""
-    return f"{NOTE_NAMES[midi % 12]}{midi // 12 - 1}"
+def note_name(midi: int, flats: bool = False) -> str:
+    """"A4" for MIDI 69, "A#4" for 70 — or "Bb4" for 70 with `flats`."""
+    names = FLAT_NAMES if flats else SHARP_NAMES
+    return f"{names[midi % 12]}{midi // 12 - 1}"
 
 
-def nearest_note(frequency: float) -> str:
+def nearest_note(frequency: float, flats: bool = False) -> str:
     """Name of the closest equal-tempered semitone, or "" for silence."""
     if frequency <= 0:
         return ""
-    return note_name(round(12 * math.log2(frequency / A4_HZ)) + A4_MIDI)
+    return note_name(round(12 * math.log2(frequency / A4_HZ)) + A4_MIDI, flats)
 
 
 def cents_off(frequency: float) -> float:
@@ -69,9 +76,9 @@ def cents_off(frequency: float) -> float:
     return 100.0 * (semitones - round(semitones))
 
 
-def describe_pitch(frequency: float) -> str:
+def describe_pitch(frequency: float, flats: bool = False) -> str:
     """The nearest note and how far off it is: "A#4 +12¢"."""
-    name = nearest_note(frequency)
+    name = nearest_note(frequency, flats)
     if not name:
         return ""
     cents = int(round(cents_off(frequency)))

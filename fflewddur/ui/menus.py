@@ -154,8 +154,17 @@ def build_menubar() -> Gio.Menu:
             ("Zoom to _Fit", "win.zoom-fit"),
         ),
     )
-    # Stateful action, so GTK draws this one with a check mark.
-    view_menu.append_section(None, _section(("Show _Waveform", "win.show-waveform")))
+    # Stateful actions, so GTK draws these with check marks.  A black note has
+    # two names and nothing detects a key, which is the one thing that would
+    # settle which to use; off means sharps.  N rather than F for the
+    # mnemonic — Zoom to Fit has that.
+    view_menu.append_section(
+        None,
+        _section(
+            ("Show _Waveform", "win.show-waveform"),
+            ("Flat _Note Names", "win.flat-names"),
+        ),
+    )
     menubar.append_submenu("_View", view_menu)
 
     playback_menu = Gio.Menu()

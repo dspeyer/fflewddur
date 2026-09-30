@@ -2025,6 +2025,105 @@ def _(app, win):
           "and they can be read again")
 
 
+@step("25q-sharps-or-flats")
+def _(app, win):
+    from gi.repository import GLib
+    import fflewddur.ui.dialogs as dialogs
+    from fflewddur.core.midi import MidiOverlay
+    from fflewddur.core.util import A4_HZ, A4_MIDI
+
+    editor = win.current_editor
+    spec = editor.spectrogram
+    doc = editor.document
+    rate = doc.samplerate
+    editor.zoom_fit()
+    if editor.melody is not None:
+        act(win, "clear-melody")
+    settle(win)
+
+    action = win.lookup_action("flat-names")
+    check(action is not None, "View ▸ Flat Note Names is an action")
+    check(not action.get_state().get_boolean(), "off — sharps — to begin with")
+
+    # The readout over a black note.
+    black = A4_HZ * 2.0 ** ((70 - A4_MIDI) / 12.0)  # A#4 / Bb4
+    top, height = spec.lane_geometry(1.0)
+    y = spec._y_of(black, top, height)
+    x = spec.view.frame_to_x(2.0 * rate)
+    motion(spec, x, y)
+    settle(win)
+    sharp_readout = editor.cursor_label.get_text()
+    check("A#4" in sharp_readout, f"the readout names it A#4: {sharp_readout!r}")
+
+    # ...and the name written across a note while it is dragged.
+    editor.set_melody(MidiOverlay([(1.0, 2.0, 70.0)]))
+    settle(win)
+    press(spec, spec.view.frame_to_x(1.5 * rate), y)
+    check(spec._melody_drag is not None, "took hold of the note")
+    # Spy on the name the canvas actually writes, rather than trusting the
+    # flag: the flag is what is being wired up.
+    names = []
+    original_name = type(spec)._draw_melody_name
+
+    def spy(self, cr, number, nx, ny):
+        from fflewddur.core.util import note_name
+        names.append(note_name(int(round(number)), self._use_flats))
+        return original_name(self, cr, number, nx, ny)
+
+    type(spec)._draw_melody_name = spy
+    try:
+        settle(win)
+        shot(win, "25q-sharps")
+        check(names and names[0] == "A#4", f"the dragged note says A#4: {names}")
+
+        # Switch to flats: everything that names a black note follows.
+        names.clear()
+        act(win, "flat-names")
+        settle(win)
+        check(action.get_state().get_boolean(), "the action took it")
+        check(spec._use_flats and editor.use_flats, "and it reached the tab")
+        check(names and names[0] == "Bb4", f"the dragged note now says Bb4: {names}")
+    finally:
+        type(spec)._draw_melody_name = original_name
+    press(spec, spec.view.frame_to_x(1.5 * rate), y, "release")
+    settle(win)
+
+    # Clear of the note this time: hovering a note takes the pointer as aimed
+    # at the note and leaves the readout where it was.
+    empty_x = spec.view.frame_to_x(3.5 * rate)
+    motion(spec, empty_x, y)
+    settle(win)
+    flat_readout = editor.cursor_label.get_text()
+    check("Bb4" in flat_readout, f"and so does the readout: {flat_readout!r}")
+
+    # A LilyPond export written now spells them the same way.
+    written = SCRATCH / "flats.ly"
+    if written.exists():
+        written.unlink()
+    original_path = dialogs.choose_lilypond_path
+    dialogs.choose_lilypond_path = lambda parent, document: written
+    try:
+        act(win, "export-lilypond")
+        settle(win)
+    finally:
+        dialogs.choose_lilypond_path = original_path
+    score = written.read_text() if written.exists() else ""
+    check("bes" in score and "ais" not in score,
+          f"the score agrees with the screen:\n{score}")
+
+    # A new tab opens with the same choice, as the waveform toggle does.
+    app.activate_action("new", None)
+    settle(win)
+    check(win.current_editor.use_flats, "a new tab inherits the spelling")
+    win.close_editor(win.current_editor, force=True)
+    settle(win)
+
+    win.change_action_state("flat-names", GLib.Variant("b", False))
+    act(win, "clear-melody")
+    settle(win)
+    check(not win.current_editor.use_flats, "put back for the steps after this")
+
+
 @step("26-waveform-off")
 def _(app, win):
     act(win, "show-waveform")

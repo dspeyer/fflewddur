@@ -55,6 +55,9 @@ class MainWindow(Gtk.ApplicationWindow):
         self._transpose_dragging = False
         # Drawing notes is the other mode that claims the plain drag.
         self._drawing_notes = False
+        # How to spell a black note.  Window-wide like the rest: it is a way
+        # of reading the same thing, not a property of any one file.
+        self._use_flats = False
 
         self._build_ui()
         self._create_actions()
@@ -201,6 +204,12 @@ class MainWindow(Gtk.ApplicationWindow):
         draw_action.connect("change-state", self._on_draw_notes_mode)
         self.add_action(draw_action)
 
+        flats_action = Gio.SimpleAction.new_stateful(
+            "flat-names", None, GLib.Variant("b", False)
+        )
+        flats_action.connect("change-state", self._on_flat_names)
+        self.add_action(flats_action)
+
     def _update_actions(self) -> None:
         editor = self.current_editor
         doc = editor.document if editor else None
@@ -290,6 +299,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.notebook.show_all()
         self.notebook.set_current_page(page)
         editor.set_waveform_visible(self._waveform_visible)
+        editor.set_use_flats(self._use_flats)
         self._update_placeholder()
 
         editor.connect("overlay-changed", self._on_overlay_changed)
@@ -582,7 +592,12 @@ class MainWindow(Gtk.ApplicationWindow):
             return
         try:
             path.write_text(
-                to_lilypond(editor.melody.notes, title=document.name),
+                # Spelled the way the window is spelling them on screen: the
+                # question a score asks is the one View ▸ Flat Note Names
+                # answers.
+                to_lilypond(
+                    editor.melody.notes, title=document.name, flats=self._use_flats
+                ),
                 encoding="utf-8",
             )
         except OSError as error:
@@ -740,6 +755,12 @@ class MainWindow(Gtk.ApplicationWindow):
         self._waveform_visible = state.get_boolean()
         for editor in self.editors:
             editor.set_waveform_visible(self._waveform_visible)
+
+    def _on_flat_names(self, action, state) -> None:
+        action.set_state(state)
+        self._use_flats = state.get_boolean()
+        for editor in self.editors:
+            editor.set_use_flats(self._use_flats)
 
     # ------------------------------------------------------------------
     # Playback
