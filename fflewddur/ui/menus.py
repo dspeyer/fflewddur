@@ -67,6 +67,9 @@ TOOLBAR_ITEMS = (
     None,
     ("media-skip-backward", "Rewind to Start", "win.go-start"),
     ("media-playback-start", "Play", "win.play"),
+    # Drawn by ui/icons.py: the play icon with a pair of eighth notes badged
+    # onto it.
+    ("media-playback-start-notes", "Play Notes", "win.play-notes"),
     ("media-playback-pause", "Pause", "win.pause"),
     ("media-playback-stop", "Stop", "win.stop"),
     None,

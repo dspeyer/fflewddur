@@ -160,7 +160,8 @@ analysing sooner.
   louder after a fade is the same note struck again, and gets its own. The
   result is drawn as green translucent ovals, a semitone tall. Point the band
   at the register the tune sits in and the accompaniment stops competing.
-- Playback ▸ Play Notes (Shift+Space, greyed until something has been
+- Playback ▸ Play Notes (Shift+Space, and the button right of Play on the
+  toolbar, greyed until something has been
   detected or drawn) — the notes as sine tones, one per note, briefly faded
   in and out so the starts do not click. It plays over the document's own
   clock, so the playhead runs along the spectrogram where the tones belong
@@ -203,7 +204,7 @@ analysing sooner.
 - Mouse: drag to select, drag a selection edge to adjust it, shift-click to
   extend, wheel to scroll, ctrl-wheel to zoom at the pointer, auto-scroll when
   you drag past the edge.
-- Playback: rewind / play / pause / stop on the toolbar; space plays and
+- Playback: rewind / play / play notes / pause / stop on the toolbar; space plays and
   stops, `p` pauses, Home and End jump to either end. Pause leaves the cursor
   under the playhead, so play carries on from there; stop leaves the cursor
   alone, so play repeats what you just heard.
@@ -268,7 +269,7 @@ fflewddur/
     ruler.py        time ruler
     viewstate.py    shared zoom/scroll mapping between frames and pixels
     menus.py        menu model, toolbar layout, accelerators
-    icons.py        icons no theme ships, drawn over themed ones
+    icons.py        icons no theme ships, composed over themed ones
     theme.py        every colour literal
 ```
 
@@ -336,8 +337,14 @@ powers of two rather than the allocation growing.
   (`_create_actions`) and reference its name in `ui/menus.py`. Menu and toolbar
   share the action, so enabled state stays in sync in one place —
   `_update_actions`. A button needing an icon the theme lacks goes in
-  `ui/icons.py`, which draws a badge over a themed one and is used by name
-  like any other icon.
+  `ui/icons.py`, which composes over a themed one and is used by name like any
+  other icon. Paste: Combine badges a plus into the corner of the paste icon.
+  Play Notes lays a pair of eighth notes over the ordinary Play triangle, at
+  the ordinary size, so the two buttons read as the same thing done to
+  different material — the notes carry a pale outline, which is what lets the
+  two overlap without either being lost. A badge was tried there first and
+  does not work: big enough to show two beamed noteheads, it covers the
+  triangle it is badging.
 
 ## Known placeholders
 
