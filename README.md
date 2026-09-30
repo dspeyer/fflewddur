@@ -98,6 +98,23 @@ analysing sooner.
   were really one note". Different pitches over the same moment are two things
   observed and stay two; notes that merely touch stay two as well. Detection is a guess, and this is
   how you disagree with it.
+- Double-click a note to split it in two — the way to say "that was really two
+  notes", and the opposite of dragging two together. Detection joins a run of
+  one pitch unless the sound fades and comes back, so a pitch rearticulated
+  without much of a dip arrives as one long note. Where it comes apart is the
+  recording's business rather than the pointer's: the spectrogram is read
+  between a tenth and nine tenths of the way through the note and within fifty
+  cents of its own pitch, and the quietest moment in there is the split. The
+  margin keeps it off the note's own attack and release, which are quiet for
+  reasons that are not a division; the fifty cents keeps a neighbouring
+  semitone's dips out of it. Equally quiet moments — common, since the cache
+  stores levels as bytes and a steady note ties everywhere — resolve to the
+  one nearest the middle, so a featureless note gives halves of a size. The
+  two halves keep the pitch and are parted by a sixteenth of the original
+  note's length, half of it taken from either side of the split: two notes
+  rearticulated are two notes, and the silence between them is what gave the
+  division away. The gap cannot reach either end, since the split is at least
+  a tenth in and the gap reaches half as far.
 - Inspect ▸ Draw Notes (Ctrl+Shift+D) — while it is on, clicking bare
   spectrogram puts a note there at the named pitch you clicked, a quarter of a
   second long; drag instead and it runs from the click to the pointer, either
@@ -203,7 +220,8 @@ fflewddur/
     align.py        fitting a MIDI overlay to the analysis by shifting it
     pitch.py        transposition: phase vocoder, then resample back
     tuning.py       how far a passage sits from equal temperament
-    melody.py       one pitch per slice — roots preferred — joined into notes
+    melody.py       one pitch per slice — roots preferred — joined into notes,
+                    and the merge and split that let you disagree by hand
   ui/
     window.py       menu bar, toolbar, notebook, actions
     editor_view.py  one tab: ruler + canvases + scrollbar + the info row

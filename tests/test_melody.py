@@ -15,10 +15,13 @@ from fflewddur.core.util import A4_HZ, A4_MIDI, note_name
 from fflewddur.dsp.melody import (
     MIN_NOTE_SECONDS,
     SLICE_SECONDS,
+    SPLIT_MARGIN,
     _a_weighting_db,
     detect_melody,
     merge_overlapping,
+    quietest_moment,
     render_melody,
+    split_note,
 )
 from fflewddur.dsp.spectrogram import SpectrogramAnalyzer, SpectrogramCache
 
@@ -368,6 +371,147 @@ def test_gaps_between_notes_are_not_bridged():
     melody = detect(played([(0.2, 0.6, 69), (2.0, 2.6, 69)]))
     assert len(melody) == 2, melody.notes
     assert melody.notes[1][0] - melody.notes[0][1] > 0.8, "the rest is kept"
+
+
+# ----------------------------------------------------------------- splitting
+
+
+def struck_twice(pitch=69, gap=(1.9, 2.05), span=(0.5, 2.5), rate=RATE, **kwargs):
+    """One steady pitch, sounding either side of `gap` and not during it."""
+    return played(
+        [(span[0], gap[0], pitch), (gap[1], span[1], pitch)],
+        rate=rate,
+        decay=0.0,
+        **kwargs,
+    )
+
+
+def split_at(halves):
+    """Where a split happened: the middle of the gap it left."""
+    return 0.5 * (halves[0][1] + halves[1][0])
+
+
+def test_a_note_comes_apart_where_the_sound_dips():
+    """One pitch played twice with no silence the detector would notice.
+
+    The dip is deliberately off-centre: a split that merely fell back to the
+    middle of the note would look right against a gap that straddled it.
+    """
+    cache = analysed(struck_twice())  # silent 1.9 - 2.05, in a note of 0.5 - 2.5
+    halves = split_note(np.array([[0.5, 2.5, 69]], float), 0, cache, RATE)
+    assert len(halves) == 2, halves
+    at = split_at(halves)
+    assert 1.85 < at < 2.1, f"split at {at:.2f} s, not in the gap at 1.9-2.05"
+    assert abs(at - 1.5) > 0.2, "that is the middle of the note, not the dip"
+
+
+def test_both_halves_keep_the_pitch_and_the_outer_ends():
+    cache = analysed(struck_twice())
+    first, second = split_note(np.array([[0.5, 2.5, 69]], float), 0, cache, RATE)
+    assert first[0] == 0.5 and second[1] == 2.5, (first, second)
+    assert first[2] == 69 and second[2] == 69, (first, second)
+
+
+def test_a_gap_is_left_between_the_halves():
+    """A sixteenth of the original note, half of it either side of the split."""
+    halves = split_note(np.array([[0.0, 2.0, 60]], float), 0)
+    gap = halves[1][0] - halves[0][1]
+    assert abs(gap - 2.0 / 16.0) < 1e-9, f"gap of {gap}, not an eighth of a second"
+    at = 1.0  # no analysis, so the split is the middle
+    assert abs((halves[0][1] + halves[1][0]) / 2 - at) < 1e-9, halves
+
+
+def test_the_gap_scales_with_the_note_it_came_from():
+    for length in (0.4, 2.0, 9.0):
+        halves = split_note(np.array([[1.0, 1.0 + length, 60]], float), 0)
+        gap = halves[1][0] - halves[0][1]
+        assert abs(gap - length / 16.0) < 1e-9, f"{length} s note: gap {gap}"
+
+
+def test_the_halves_do_not_merge_back():
+    halves = split_note(np.array([[0.0, 2.0, 60]], float), 0)
+    assert len(merge_overlapping(halves, 0)) == 2, "it put itself back together"
+
+
+def test_the_gap_never_eats_either_end_of_the_note():
+    """The split is a tenth in at least, and the gap reaches half as far."""
+    cache = analysed(played([(0.5, 2.5, 69)]))  # decaying: the search runs late
+    for begins, ends in ((0.5, 2.5), (1.0, 1.3), (0.0, 6.0)):
+        halves = split_note(
+            np.array([[begins, ends, 69]], float), 0, cache, RATE
+        )
+        assert halves[0][0] == begins and halves[1][1] == ends, halves
+        assert halves[0][1] > halves[0][0], f"first half vanished: {halves}"
+        assert halves[1][1] > halves[1][0], f"second half vanished: {halves}"
+
+
+def test_only_this_note_s_own_pitch_decides_where_it_divides():
+    """A dip somewhere else in the spectrum is not this note's business."""
+    samples = struck_twice(69, gap=(1.95, 2.05))
+    samples += struck_twice(62, gap=(0.95, 1.05))
+    at = quietest_moment(analysed(samples), RATE, 0.5, 2.5, 69)
+    assert abs(at - 2.0) < 0.15, f"split at {at:.2f} s; the 62 dips at 1.0"
+
+
+def test_the_split_stays_clear_of_the_note_s_own_ends():
+    """A plucked note is quietest as it dies away, which is not a division.
+
+    So the margin has real work to do here: the search wants the far end, and
+    what it must not be allowed to return is the last tenth of the note.
+    """
+    cache = analysed(played([(0.5, 2.5, 69)]))  # decaying, so quietest at 2.5
+    at = quietest_moment(cache, RATE, 0.5, 2.5, 69)
+    inset = SPLIT_MARGIN * 2.0
+    assert at > 1.8, f"{at:.2f} s: it did not follow the decay at all"
+    assert 0.5 + inset <= at <= 2.5 - inset, f"{at:.2f} s is in the outer tenth"
+
+
+def test_with_no_analysis_to_read_the_note_splits_down_the_middle():
+    halves = split_note(np.array([[1.0, 3.0, 60]], float), 0)
+    assert abs(split_at(halves) - 2.0) < 1e-9, halves
+    assert list(halves[0]) == [1.0, 1.9375, 60], halves
+    assert list(halves[1]) == [2.0625, 3.0, 60], halves
+
+
+def test_a_note_too_short_to_search_splits_down_the_middle():
+    cache = analysed(played([(0.5, 2.5, 69)]))
+    at = quietest_moment(cache, RATE, 1.0, 1.02, 69)
+    assert abs(at - 1.01) < 1e-9, at
+
+
+def test_a_note_with_no_dip_in_it_splits_into_halves_of_a_size():
+    """Steady audio ties everywhere, and the cache quantises to bytes.
+
+    The tie-break has to be the middle: taking the first of the equals would
+    put every split on a featureless note at the 10% mark.
+    """
+    steady = played([(0.5, 2.5, 69)], decay=0.0)
+    at = quietest_moment(analysed(steady), RATE, 0.5, 2.5, 69)
+    assert abs(at - 1.5) < 0.1, f"{at:.2f} s is not the middle of 0.5-2.5"
+
+
+def test_a_pitch_outside_the_analysed_range_splits_down_the_middle():
+    cache = analysed(played([(0.5, 2.5, 69)]))
+    at = quietest_moment(cache, RATE, 0.5, 2.5, 0)  # 8 Hz, under f_min
+    assert abs(at - 1.5) < 1e-9, at
+
+
+def test_the_other_notes_are_left_exactly_where_they_were():
+    notes = np.array([[0.0, 1.0, 60], [2.0, 4.0, 62], [5.0, 6.0, 64]], float)
+    out = split_note(notes, 1)
+    assert len(out) == 4, out
+    assert list(out[0]) == [0.0, 1.0, 60], out
+    assert list(out[3]) == [5.0, 6.0, 64], out
+    assert list(out[1]) == [2.0, 2.9375, 62] and list(out[2]) == [3.0625, 4.0, 62], out
+
+
+def test_there_is_nothing_to_split():
+    assert len(split_note(np.zeros((0, 3)), 0)) == 0
+    one = np.array([[0.0, 1.0, 60]], float)
+    for index in (-1, 1, 7):
+        assert len(split_note(one, index)) == 1, index
+    flat = np.array([[1.0, 1.0, 60]], float)  # no length to divide
+    assert len(split_note(flat, 0)) == 1, split_note(flat, 0)
 
 
 # ------------------------------------------------------------------ merging

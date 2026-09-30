@@ -28,7 +28,7 @@ from ..core.util import (
     format_shift,
     white_keys_between,
 )
-from ..dsp.melody import MIN_NOTE_SECONDS, merge_overlapping
+from ..dsp.melody import MIN_NOTE_SECONDS, merge_overlapping, split_note
 from ..dsp.spectrogram import FOI_MIN_OCTAVES, SpectrogramAnalyzer, SpectrogramCache
 from . import icons
 from .canvas import EDGE_GRAB_PX, TimelineCanvas
@@ -334,6 +334,29 @@ class SpectrogramView(TimelineCanvas):
         edited = MidiOverlay(kept)
         self._melody = edited
         return edited
+
+    def _split_note_at(self, x: float, y: float) -> bool:
+        """Double-clicked on a detected note: break it in two.
+
+        Where it comes apart is the recording's business rather than the
+        pointer's — `split_note` reads the quietest moment inside the note out
+        of the analysis — so this is a double-click and not a drag.
+        """
+        index = self._melody_note_at(x, y)
+        if index is None:
+            return False
+        # The press before this one took hold of the note.  Let go of it, or
+        # the release still to come would finish that drag over the split.
+        self._melody_drag = None
+        edited = MidiOverlay(
+            split_note(
+                self._melody.notes, index, self._cache, self.document.samplerate
+            )
+        )
+        self._melody = edited
+        self.queue_draw()
+        self.emit("melody-edited", edited)
+        return True
 
     def _visible_rect(self):
         """The part of this canvas actually on screen, in its own coordinates.
@@ -799,6 +822,13 @@ class SpectrogramView(TimelineCanvas):
                     self._transpose_from = (top, height, row)
                 self._transpose_preview = 0.0
                 self.grab_focus()
+                return True
+            if event.type == Gdk.EventType._2BUTTON_PRESS and self._split_note_at(
+                event.x, event.y
+            ):
+                # After the FOI handles and the transpose mode, both of which
+                # own the drag outright, and before taking hold of the note:
+                # a double-click on one divides it instead of moving it.
                 return True
             target = self._melody_target(event.x, event.y)
             if target is not None:

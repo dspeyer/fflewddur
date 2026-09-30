@@ -267,12 +267,27 @@ def press(widget, x, y, kind="press"):
     """Synthesise a button event the widget's handler will accept."""
     event = Gdk.EventButton()
     event.type = {"press": Gdk.EventType.BUTTON_PRESS,
+                  "double": Gdk.EventType._2BUTTON_PRESS,
                   "release": Gdk.EventType.BUTTON_RELEASE}[kind]
     event.window = widget.get_window()
     event.button = 1
     event.x, event.y = float(x), float(y)
-    return (widget.do_button_press_event(event) if kind == "press"
-            else widget.do_button_release_event(event))
+    return (widget.do_button_release_event(event) if kind == "release"
+            else widget.do_button_press_event(event))
+
+
+def double_click(widget, x, y):
+    """The whole sequence GTK delivers: press, release, press, 2BUTTON, release.
+
+    The second press takes hold of whatever is there before the double-click
+    event arrives, which is exactly the thing the split has to survive.
+    """
+    press(widget, x, y)
+    press(widget, x, y, "release")
+    press(widget, x, y)
+    handled = press(widget, x, y, "double")
+    press(widget, x, y, "release")
+    return handled
 
 
 def motion(widget, x, y):
@@ -1423,6 +1438,89 @@ def _(app, win):
     act(win, "clear-melody")
     settle(win)
     check(not spec._drawing and editor.melody is None, "tidied up")
+
+
+@step("25n-split-a-note")
+def _(app, win):
+    from fflewddur.core.midi import MidiOverlay
+    from fflewddur.core.util import A4_HZ, A4_MIDI
+    from fflewddur.dsp.melody import SPLIT_GAP, SPLIT_MARGIN
+
+    editor = win.current_editor
+    spec = editor.spectrogram
+    doc = editor.document
+    rate = doc.samplerate
+    editor.zoom_fit()
+    if editor.melody is not None:
+        act(win, "clear-melody")
+    if spec._drawing:
+        act(win, "draw-notes")
+    settle(win)
+
+    # A3 is one of the steady tones in the right channel, so there is real
+    # sound under this note for the search to read.  Where the split lands is
+    # the unit tests' business, against audio with a dip put where it is
+    # known; here it is the gesture and its arithmetic that are being checked.
+    begins, ends, pitch = 1.0, 4.0, 57.0
+    editor.set_melody(MidiOverlay([(begins, ends, pitch)]))
+    settle(win)
+
+    top, height = spec.lane_geometry(1.0)
+    y = spec._y_of(A4_HZ * 2.0 ** ((pitch - A4_MIDI) / 12.0), top, height)
+    middle_x = spec.view.frame_to_x((begins + ends) / 2 * rate)
+
+    check(double_click(spec, middle_x, y), "the double-click was taken")
+    settle(win)
+    check(len(editor.melody) == 2, f"one note became two: {len(editor.melody)}")
+    check(spec.melody is editor.melody, "and the tab heard about it")
+    check(spec._melody_drag is None,
+          "the drag the second press started was let go of")
+
+    first, second = editor.melody.notes
+    length = ends - begins
+    check(first[0] == begins and second[1] == ends,
+          f"between them they still reach the old ends: {first[0]} to {second[1]}")
+    check(first[2] == pitch and second[2] == pitch,
+          f"both keep the pitch: {first[2]}, {second[2]}")
+
+    gap = second[0] - first[1]
+    check(abs(gap - SPLIT_GAP * length) < 1e-9,
+          f"a gap of {gap:.3f} s, wanted {SPLIT_GAP * length:.3f}")
+    at = 0.5 * (first[1] + second[0])
+    inset = SPLIT_MARGIN * length
+    check(begins + inset <= at <= ends - inset,
+          f"the split at {at:.2f} s is inside the note's middle four fifths")
+    check(first[1] > first[0] and second[1] > second[0],
+          f"and neither half was eaten by it: {first}, {second}")
+    print(f"    (split at {at:.2f} s of {begins}-{ends}, gap {gap:.3f} s)")
+
+    # Each half is a note like any other, so it splits again.
+    half_x = spec.view.frame_to_x((first[0] + first[1]) / 2 * rate)
+    double_click(spec, half_x, y)
+    settle(win)
+    check(len(editor.melody) == 3, f"a half splits again: {len(editor.melody)}")
+    check(all(n[2] == pitch for n in editor.melody.notes), "all still A3")
+    starts = [n[0] for n in editor.melody.notes]
+    check(starts == sorted(starts), f"and they stay in order: {starts}")
+
+    # Bare spectrogram has nothing to divide: the click falls through to the
+    # selection, as a click on bare spectrogram always does.
+    count = len(editor.melody)
+    empty_x = spec.view.frame_to_x(5.5 * rate)
+    double_click(spec, empty_x, y)
+    settle(win)
+    check(len(editor.melody) == count,
+          f"double-clicking nothing splits nothing: {len(editor.melody)}")
+
+    # Still just a note: it can be dragged and binned as before.
+    note = editor.melody.notes[0]
+    body_x = spec.view.frame_to_x((note[0] + note[1]) / 2 * rate)
+    press(spec, body_x, y)
+    check(spec._melody_drag is not None and spec._melody_drag[3] == "move",
+          "a single click still takes hold of a half")
+    press(spec, body_x, y, "release")
+    settle(win)
+    check(len(editor.melody) == count, "and lets go without changing anything")
 
 
 @step("25n-export-lilypond")

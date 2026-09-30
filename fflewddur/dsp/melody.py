@@ -472,6 +472,124 @@ def merge_overlapping(notes: np.ndarray, index: int) -> np.ndarray:
     return np.concatenate([notes[~absorbed], [[begins, ends, number]]])
 
 
+#: How far in from either end of a note the split is looked for.  A note's
+#: own ends are its attack and its release, which are quiet for reasons that
+#: have nothing to do with it having been played twice; a split found there
+#: would leave a sliver and a note rather than two notes.
+SPLIT_MARGIN = 0.1
+
+#: How far either side of the note's own pitch is listened to, in cents.  Wide
+#: enough for a voice's wobble, narrow enough to leave out the semitones
+#: either side — their dips are not this note's business.
+SPLIT_CENTS = 50.0
+
+#: How finely the note is sampled looking for the dip.  Detection's own slice:
+#: down where melodies live the analysis window runs to hundreds of
+#: milliseconds, so a finer step resamples a smear rather than resolving it.
+SPLIT_SLICE_SECONDS = SLICE_SECONDS
+
+#: The gap left between the two halves, as a fraction of the note that was
+#: split, taken evenly from either side of the split point.  Narrow enough
+#: that it cannot reach either end: the split is at least `SPLIT_MARGIN` in,
+#: which is more than half of this.
+SPLIT_GAP = 1.0 / 16.0
+
+
+def split_note(notes, index: int, cache=None, samplerate: int = 0) -> np.ndarray:
+    """Break `notes[index]` in two, at the quietest moment inside it.
+
+    For saying "that was really two notes".  Detection joins a run of one
+    pitch unless the sound fades and comes back, so a pitch rearticulated
+    without much of a dip — a tongued wind note, two syllables on one pitch —
+    arrives as a single long note.  Where the division is, is a thing the
+    recording knows and the pointer does not: there is a dip somewhere in the
+    middle, and that is where the note should come apart.
+
+    Looked for between `SPLIT_MARGIN` and 1 − `SPLIT_MARGIN` of the note's
+    length, and only within `SPLIT_CENTS` of its own pitch, so that neither
+    end's attack nor a neighbouring semitone decides where the note divides.
+
+    With no analysis to read — still being built, or none at all — the note
+    splits down the middle.  The gesture has to do something.
+
+    Both halves keep the pitch, and they are parted by `SPLIT_GAP` of the
+    original length, centred on the split: two notes rearticulated are two
+    notes, and the silence between them was what gave the division away.
+    """
+    notes = np.asarray(notes, dtype=np.float64).reshape(-1, 3)
+    if not 0 <= index < len(notes):
+        return notes
+    begins, ends, number = notes[index]
+    if ends <= begins:
+        return notes
+    at = quietest_moment(cache, samplerate, begins, ends, number)
+    inset = 0.5 * SPLIT_GAP * (ends - begins)
+    return np.concatenate(
+        [
+            notes[:index],
+            [[begins, at - inset, number], [at + inset, ends, number]],
+            notes[index + 1 :],
+        ]
+    )
+
+
+def quietest_moment(cache, samplerate, begins, ends, number) -> float:
+    """When, within a note, its own pitch is faintest.  Its middle if unknown."""
+    middle = 0.5 * (begins + ends)
+    if cache is None or samplerate <= 0:
+        return middle
+
+    inset = SPLIT_MARGIN * (ends - begins)
+    first, last = begins + inset, ends - inset
+    step_frames = max(1.0, SPLIT_SLICE_SECONDS * samplerate)
+    columns = int((last - first) * samplerate / step_frames)
+    if columns < 2:
+        return middle  # nothing to choose between
+
+    rows = _cents_rows(cache.analyzer, number, SPLIT_CENTS)
+    if rows is None:
+        return middle  # the note is not in the analysed range at all
+    low_row, high_row = rows
+
+    start_frame = int(round(first * samplerate))
+    levels = None
+    for channel in range(cache.n_channels):
+        whole = cache.columns(channel, start_frame, step_frames, columns)
+        levels = whole if levels is None else np.maximum(levels, whole)
+    if levels is None or levels.size == 0:
+        return middle
+
+    # The loudest row in the band speaks for the note: its energy sits in one
+    # row or two, and averaging across the band would dilute it with whatever
+    # lies beside it.  Left as the cache's intensity bytes rather than
+    # converted to decibels — dB is a monotonic function of them, so the
+    # quietest column is the same column either way.
+    band = levels[low_row:high_row].max(axis=0)
+    # Ties are not a corner case: the cache stores intensities as bytes, so a
+    # steady note is commonly flat across the whole search, and a decayed one
+    # sits on the floor for the rest of its length.  Among equally quiet
+    # moments, the one nearest the middle — with nothing to choose between
+    # them, halves of a size are the least surprising thing to hand back.
+    # Times are the middles of their slices, that being the moment each
+    # stands for.
+    tied = np.flatnonzero(band == band.min())
+    times = first + (tied + 0.5) * step_frames / samplerate
+    return float(times[np.argmin(np.abs(times - middle))])
+
+
+def _cents_rows(analyzer, number: float, cents: float) -> tuple[int, int] | None:
+    """The half-open row range within `cents` of a named pitch."""
+    frequency = A4_HZ * 2.0 ** ((number - A4_MIDI) / 12.0)
+    centre = analyzer.row_of_frequency(frequency)
+    if not 0 <= centre <= analyzer.n_rows - 1:
+        return None
+    low = analyzer.row_of_frequency(frequency * 2.0 ** (-cents / 1200.0))
+    high = analyzer.row_of_frequency(frequency * 2.0 ** (cents / 1200.0))
+    low_row = max(0, min(int(np.floor(low)), analyzer.n_rows - 1))
+    high_row = max(low_row + 1, min(int(np.ceil(high)) + 1, analyzer.n_rows))
+    return low_row, high_row
+
+
 def _band_rows(analyzer) -> tuple[int, int] | None:
     """The half-open row range covering the band of interest."""
     low, high = analyzer.foi
