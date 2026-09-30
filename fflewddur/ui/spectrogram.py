@@ -36,8 +36,41 @@ from .canvas import EDGE_GRAB_PX, TimelineCanvas
 from .colormap import intensity_to_cairo_rgb24
 from .theme import PALETTE, set_source
 
-#: Gridline frequencies: octaves either side of 1 kHz.
-_GRID_OCTAVES = range(-6, 6)
+#: Gridline frequencies: octaves of 1 Hz, so every line is a doubling of the
+#: one below and the ladder is the same wherever you put the band.  1 Hz is
+#: under any f_min and 2**19 Hz is past any sample rate, so this covers every
+#: axis there can be; the ones outside the analysed range drop out as they
+#: come.  These carry the line across the image and the frequency label.
+_GRID_OCTAVES = range(0, 20)
+
+#: ...and the As named among them, so the axis says which octave it is without
+#: arithmetic.  A0 is the bottom of a piano and A9 is past any sample rate
+#: anybody uses, which covers every axis there can be.
+#:
+#: A rather than C because of where it falls.  Every power of two is 262 cents
+#: above the A below it — 5 px of the 24 an octave gets outside the band — and
+#: a frequency is printed above its own line while a note is printed below its
+#: own, so the two labels clear each other and can share the left margin.  C
+#: sits 38 cents from those same lines, under a pixel, and could not.
+#:
+#: They get no line of their own either way: a second ladder of full-width
+#: lines five pixels off the first is a stripe, not a grid.  A tick at the
+#: left marks where the A really is.
+_GRID_A_OCTAVES = range(0, 10)
+
+
+def tick_label(frequency: float) -> str:
+    """A gridline's frequency, rounded to what anybody reads it as.
+
+    These are powers of two of a hertz, so above a kilohertz they come out at
+    1.024, 2.048, 4.096 — near enough the round number that printing the exact
+    value would be noise on an axis.  A whole number of kilohertz is what the
+    line means.  `format_hz` keeps three significant figures, which is right
+    for a readout of wherever the pointer happens to be and wrong here.
+    """
+    if frequency >= 1000:
+        return f"{round(frequency / 1000)} kHz"
+    return f"{round(frequency)} Hz"
 
 #: How close the pointer must come to an FOI line to grab it, in pixels.
 FOI_GRAB_PX = 6
@@ -1005,40 +1038,99 @@ class SpectrogramView(TimelineCanvas):
         cr.move_to((width - extents.width) / 2, top + height / 2)
         cr.show_text(text)
 
-    def _draw_frequency_grid(self, cr, top: float, height: float, width: int) -> None:
-        analyzer = self.analyzer
-        rows = analyzer.n_rows
+    def grid_notes(self) -> list[tuple[int, float]]:
+        """(MIDI number, frequency) for every A the axis names outside the band.
+
+        Anything the analysis cannot show is left out, and so is anything
+        inside the band of interest — `_draw_note_names` draws that A itself,
+        along with the rest of the naturals.
+        """
         nyquist = self.document.samplerate / 2.0
         low, high = self._foi
+        found = []
+        for octave in _GRID_A_OCTAVES:
+            midi = A4_MIDI + 12 * (octave - 4)  # A0 is MIDI 21
+            frequency = A4_HZ * 2.0 ** ((midi - A4_MIDI) / 12.0)
+            if not self.analyzer.f_min <= frequency <= nyquist:
+                continue
+            if low <= frequency <= high:
+                continue
+            found.append((midi, frequency))
+        return found
+
+    def _obscured_by_handle(self, y: float, top: float, height: float) -> bool:
+        """An FOI handle carries its own label across this height."""
+        return any(
+            abs(self._y_of(edge, top, height) - y) < _GRIP_HEIGHT
+            for edge in self._foi
+        )
+
+    def _draw_frequency_grid(self, cr, top: float, height: float, width: int) -> None:
         cr.select_font_face("sans")
         cr.set_font_size(9)
         cr.set_line_width(1.0)
+        self._draw_frequency_ticks(cr, top, height, width)
+        self._draw_a_names(cr, top, height)
 
-        for octave in _GRID_OCTAVES:
-            frequency = 1000.0 * (2.0**octave)
-            if not analyzer.f_min <= frequency <= nyquist:
-                continue
-            # Inside the band the note names are the better ruler.
-            if low <= frequency <= high:
-                continue
-            y = top + height - analyzer.row_of_frequency(frequency) * height / rows
+    def grid_frequencies(self) -> list[float]:
+        """Every gridline frequency the analysis can show: the powers of two."""
+        nyquist = self.document.samplerate / 2.0
+        return [
+            float(2**octave)
+            for octave in _GRID_OCTAVES
+            if self.analyzer.f_min <= 2**octave <= nyquist
+        ]
+
+    def _draw_frequency_ticks(self, cr, top: float, height: float, width: int) -> None:
+        """A line across the image and its frequency, octave by octave.
+
+        The whole height of the lane, inside the band of interest as well as
+        out: one ladder of round numbers down the left, which is what the
+        notes beside it are then read against.
+        """
+        for frequency in self.grid_frequencies():
+            y = self._y_of(frequency, top, height)
             if not top <= y <= top + height:
                 continue
-            # An FOI handle carries its own label at the same height.
-            if any(
-                abs(self._y_of(edge, top, height) - y) < _GRIP_HEIGHT
-                for edge in self._foi
-            ):
+            if self._obscured_by_handle(y, top, height):
                 continue
             set_source(cr, PALETTE.grid_line)
             cr.move_to(0, round(y) + 0.5)
             cr.line_to(width, round(y) + 0.5)
             cr.stroke()
 
-            label = format_hz(frequency)
             set_source(cr, PALETTE.ruler_text)
             cr.move_to(4, y - 3)
-            cr.show_text(label)
+            cr.show_text(tick_label(frequency))
+
+    def _draw_a_names(self, cr, top: float, height: float) -> None:
+        """The As, named down the same margin as the frequencies.
+
+        Inside the band `_draw_note_names` names every natural; out here there
+        is room for one note an octave, and A is the one that fits.  Each sits
+        221 cents under a kHz line — four pixels — and a frequency is printed
+        above its own line while a note is printed below its own, so the two
+        interleave down the margin instead of colliding.  A tick rather than a
+        line: a second ladder of full-width rules four pixels off the first
+        would read as a stripe.
+        """
+        for midi, frequency in self.grid_notes():
+            y = self._y_of(frequency, top, height)
+            if not top <= y <= top + height:
+                continue
+            if self._obscured_by_handle(y, top, height):
+                continue
+            # The octave gets about 24 px out here, which is room enough —
+            # but a lane squeezed below its natural height has less, and a
+            # name nobody can read is worse than no name.
+            if abs(self._y_of(frequency * 2.0, top, height) - y) < _NOTE_LABEL_PX:
+                continue
+            set_source(cr, PALETTE.note_tick)
+            cr.rectangle(0, round(y), _NOTE_TICK_PX, 1)
+            cr.fill()
+            set_source(cr, PALETTE.note_text)
+            cr.move_to(_NOTE_TICK_PX + 3, round(y) + 3)
+            cr.show_text(note_name(midi))
 
     def _draw_note_names(self, cr, top: float, height: float, width: int) -> None:
         """Name the naturals inside the band, C by C across the whole lane.
@@ -1047,6 +1139,12 @@ class SpectrogramView(TimelineCanvas):
         musical ruler rather than the kHz one.  Only C is worth a line across
         the image; the rest are ticks, and the names drop out if the lane is
         squeezed too small to read them.
+
+        Names and frequencies both start at the left margin, which means that
+        once an octave, where a round number falls between a B and the C above
+        it, they print over each other.  Deliberate: the alternative is a
+        second column, and one straight edge down the axis is worth more than
+        the handful of collisions it costs.
         """
         notes = white_keys_between(*self._foi)
         if not notes:

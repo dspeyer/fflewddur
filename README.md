@@ -50,8 +50,41 @@ analysing sooner.
   begin with). Between them the axis runs at twice the base density, 96 rows
   per octave; outside, at half, 24. Drag a handle and only the handle moves;
   let go and the file is re-analysed against the new axis.
-- Inside the band the axis is labelled by ear: the naturals, C3 to B5 and so
-  on, with a line across the image at every C. Outside it stays in kHz.
+- The axis carries a name and a number the whole way up. One ladder of round
+  numbers runs down the far left for the whole height — the octaves of 1 Hz,
+  each with a line across the image — and the notes are read against it. Every
+  line is a doubling of the one below, so the ladder is the same wherever you
+  put the band, and it is labelled by what it means rather than to the digit:
+  2¹⁰ Hz reads `1 kHz`, not `1.02 kHz`. Inside the band there is room for
+  every natural, with a line across the image at every C. Outside there is
+  room for one note an octave, and that is the A: `32 Hz`, `A0`, `64 Hz`,
+  `A1`, … `16 kHz`, `A9`. Names and numbers all begin at the same left margin,
+  so the axis has one straight edge.
+
+  A rather than C out there because of where it falls. Every power of two is
+  262 cents above the A below it — five pixels of the 24 an octave gets
+  outside the band — and a frequency is printed above its own line while a
+  note is printed below its own, so the two clear each other and can share the
+  margin. C sits 38 cents from those same lines, under a pixel, and cannot.
+  An A gets a tick rather than a line of its own, since a second ladder of
+  full-width rules five pixels off the first reads as a stripe.
+
+  Inside the band they cannot all clear each other — a natural every 8 px
+  against a number every 96 means something is always in the way, and a power
+  of two lands three pixels under a C — so once an octave a name and a number
+  print over one another. That is accepted rather than fixed: a second column
+  would straighten out a handful of collisions at the cost of the straight
+  edge, which is the worse trade. The names are drawn last and in the brighter
+  colour, so where they do collide it is the note that stays readable.
+
+  A rather than C because of where it falls. Every octave of 1 kHz is 221
+  cents above the A below it — four pixels of the 24 an octave gets out
+  there — and a frequency is printed above its own line while a note is
+  printed below its own, so the two clear each other and can share the margin.
+  C sits 79 cents from those same lines, under two pixels, and cannot. The
+  frequencies keep the gridline; an A gets a tick at the margin instead,
+  since a second ladder of full-width rules four pixels off the first reads
+  as a stripe rather than a grid.
 - MIDI overlay (File ▸ Open MIDI Overlay…, Ctrl+M, or the button beside Save) —
   the notes of a MIDI file drawn over the analysis as translucent bars, each a
   quarter tone thick, so they magnify with the band of interest. The tab's

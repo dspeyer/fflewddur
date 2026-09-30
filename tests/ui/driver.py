@@ -375,6 +375,89 @@ def _(app, win):
           "the lane still gets a pixel per row, plus the gap")
 
 
+@step("13c-a-notes-outside-the-band")
+def _(app, win):
+    import numpy as np
+    from fflewddur.core.util import note_name
+    import fflewddur.ui.spectrogram as SPEC
+
+    editor = win.current_editor
+    spec = editor.spectrogram
+    # Whatever band the steps above left: the axis has to work for any of them,
+    # and re-analysing here would change what every later step is looking at.
+    low, high = spec._foi
+    named = spec.grid_notes()
+    names = [note_name(midi) for midi, _ in named]
+    check(names, f"the axis names some As outside the band: {names}")
+    check(all(name.startswith("A") and name[1].isdigit() for name in names),
+          f"all naturals, all A: {names}")
+    check(all(not low <= frequency <= high for _, frequency in named),
+          f"and none inside the band, which names its own: {names}")
+    check(names == sorted(set(names), key=lambda n: int(n[1:])),
+          f"one per octave, in order: {names}")
+
+    # Both sides of the band are annotated, not just above it.
+    check(any(frequency < low for _, frequency in named), f"below the band: {names}")
+    check(any(frequency > high for _, frequency in named), f"above it too: {names}")
+
+    # Sharing the margin with the frequencies only works because of where the
+    # As fall: 262 cents under each gridline, about 5 px out here.  An A prints
+    # below its own line and a frequency above its own, so they interleave.
+    # C sits 38 cents away — under a pixel — and could not.
+    rows = spec.analyzer.n_rows
+    closest = 99.0
+    for tick in spec.grid_frequencies():
+        if low <= tick <= high:
+            continue
+        apart = min(abs(spec._y_of(tick, 0.0, rows) - spec._y_of(hz, 0.0, rows))
+                    for _, hz in named)
+        closest = min(closest, apart)
+    check(closest >= 3.0,
+          f"the nearest A to a gridline is {closest:.1f} px away, too close to "
+          "share the margin")
+
+    # And they are really painted, in the margin, among the frequencies.
+    original = SPEC.SpectrogramView._draw_a_names
+    SPEC.SpectrogramView._draw_a_names = lambda *args: None
+    try:
+        without = canvas_pixels(spec)
+    finally:
+        SPEC.SpectrogramView._draw_a_names = original
+    painted = canvas_pixels(spec)
+    changed = np.any(painted != without, axis=2)
+    check(changed.any(), "the A names put ink on the canvas")
+    if changed.any():
+        columns = np.nonzero(changed.any(axis=0))[0]
+        check(columns.min() <= 2,
+              f"starting with the tick at the margin: x={columns.min()}")
+        check(columns.max() < 40,
+              f"and staying in the margin rather than crossing the image: "
+              f"x={columns.max()}")
+        print(f"    (A names at x={columns.min()}-{columns.max()})")
+
+    # The kHz ladder is still there, sharing that margin.
+    original_khz = SPEC.SpectrogramView._draw_frequency_ticks
+    SPEC.SpectrogramView._draw_frequency_ticks = lambda *args: None
+    try:
+        no_khz = canvas_pixels(spec)
+    finally:
+        SPEC.SpectrogramView._draw_frequency_ticks = original_khz
+    khz = np.any(painted != no_khz, axis=2)
+    check(khz.any(), "the kHz lines and labels are still drawn")
+
+    # The two labels never print over each other.  A gridline runs the full
+    # width, so a name crossing one does share pixels with it — that is the
+    # name sitting on the grid, not two labels colliding, so those rows are
+    # left out: a gridline is a row inked nearly all the way across.
+    gridline = khz.mean(axis=1) > 0.5
+    clash = np.nonzero((changed & khz).any(axis=1) & ~gridline)[0]
+    check(clash.size == 0,
+          f"a frequency and a note print over each other on {clash.size} rows: "
+          f"{clash[:6]}")
+
+    print(f"    (outside the band: {' '.join(names)})")
+
+
 MIDI = MIDI_PATH
 
 
