@@ -26,6 +26,7 @@ from ..core.util import (
     A4_MIDI,
     format_hz,
     format_shift,
+    note_name,
     white_keys_between,
 )
 from ..dsp.melody import MIN_NOTE_SECONDS, merge_overlapping, split_note
@@ -63,6 +64,11 @@ _SEMITONE_EDGE = 2.0 ** (1.0 / 24.0)
 
 #: How close the pointer must come to a detected note to take hold of it.
 _MELODY_GRAB_PX = 6
+
+#: How big the dragged note's name is written, in pixels.  Far taller than the
+#: note it sits on — a semitone is four pixels — because it is a readout of
+#: where the note has got to, not a part of the note.
+MELODY_NAME_PX = 28
 
 #: How long a note drawn with a single click is.  Drag while drawing and it
 #: is however long you drag; this is what a click on its own means.
@@ -456,14 +462,47 @@ class SpectrogramView(TimelineCanvas):
             y0 = self._y_of(frequency * _SEMITONE_EDGE, top, height)
             y1 = self._y_of(frequency / _SEMITONE_EDGE, top, height)
             if top - height <= y0 <= top + 2 * height:
+                x0 = self.view.frame_to_x(start * rate)
+                x1 = self.view.frame_to_x(end * rate)
                 self._oval(
                     cr,
-                    self.view.frame_to_x(start * rate),
+                    x0,
                     max(y0, top),
-                    max(self.view.frame_to_x(end * rate) - self.view.frame_to_x(start * rate), 2.0),
+                    max(x1 - x0, 2.0),
                     max(y1 - y0, 2.0),
                     PALETTE.melody_dragged,
                 )
+                self._draw_melody_name(
+                    cr, number, (x0 + x1) / 2.0, (y0 + y1) / 2.0
+                )
+
+    def _draw_melody_name(self, cr, number: float, x: float, y: float) -> None:
+        """The dragged note's name, written across the middle of it.
+
+        What a drag is aiming at is a pitch, and the note itself is four
+        pixels tall — too small to read a name off, and the frequency axis is
+        a long way to the left.  So the name goes where the eye already is.
+        """
+        name = note_name(int(round(number)))
+        cr.save()
+        cr.select_font_face("sans")
+        cr.set_font_size(MELODY_NAME_PX)
+        extents = cr.text_extents(name)
+        cr.move_to(
+            x - (extents.width / 2.0 + extents.x_bearing),
+            y - (extents.height / 2.0 + extents.y_bearing),
+        )
+        # As a path rather than show_text, so it can carry its own halo:
+        # translucent letters this big vanish wherever the analysis behind
+        # them is bright, and a solid backing box would hide the very thing
+        # the note is being aimed against.
+        cr.text_path(name)
+        set_source(cr, PALETTE.melody_name_halo)
+        cr.set_line_width(3.0)
+        cr.stroke_preserve()
+        set_source(cr, PALETTE.melody_name)
+        cr.fill()
+        cr.restore()
 
     @staticmethod
     def _oval(cr, x: float, y: float, width: float, height: float, fill=None) -> None:

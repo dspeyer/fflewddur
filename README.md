@@ -89,7 +89,10 @@ analysing sooner.
   detected. Accidentals are spelled as sharps: without a key there is nothing
   to say otherwise.
 - Detected notes can be corrected by hand. Drag the middle of one and it
-  follows the pointer, its pitch snapping to named ones; a bin appears at the
+  follows the pointer, its pitch snapping to named ones, with the name it has
+  snapped to written big and translucent across the middle of it — a note is
+  four pixels tall and the frequency axis is a long way to the left, so the
+  readout goes where the eye already is. A bin appears at the
   top of the view, and dropping a note in it throws it away. Drag either end
   and only that end moves, so a note can be lengthened or shortened without
   changing its pitch. The pointer says which is on offer — a resize arrow over

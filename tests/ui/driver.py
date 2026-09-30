@@ -1440,6 +1440,118 @@ def _(app, win):
     check(not spec._drawing and editor.melody is None, "tidied up")
 
 
+def canvas_pixels(widget):
+    """The widget drawn into an array, so a step can measure what it drew."""
+    import numpy as np
+
+    alloc = widget.get_allocation()
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, alloc.width, alloc.height)
+    widget.draw(cairo.Context(surface))
+    surface.flush()
+    pixels = np.frombuffer(surface.get_data(), np.uint8)
+    return pixels.reshape(alloc.height, surface.get_stride() // 4, 4)[:, : alloc.width]
+
+
+@step("25n-dragged-note-name")
+def _(app, win):
+    import numpy as np
+    from fflewddur.core.midi import MidiOverlay
+    from fflewddur.core.util import A4_HZ, A4_MIDI
+    import fflewddur.ui.spectrogram as SPEC
+
+    editor = win.current_editor
+    spec = editor.spectrogram
+    doc = editor.document
+    rate = doc.samplerate
+    editor.zoom_fit()
+    if editor.melody is not None:
+        act(win, "clear-melody")
+    if spec._drawing:
+        act(win, "draw-notes")
+    settle(win)
+
+    editor.set_melody(MidiOverlay([(1.0, 2.0, 57.0)]))  # A3
+    settle(win)
+
+    top, height = spec.lane_geometry(1.0)
+
+    def y_of(pitch):
+        return spec._y_of(A4_HZ * 2.0 ** ((pitch - A4_MIDI) / 12.0), top, height)
+
+    grab_x = spec.view.frame_to_x(1.5 * rate)
+    press(spec, grab_x, y_of(57))
+    check(spec._melody_drag is not None, "took hold of the note")
+
+    # Up a fourth and along a little: the name has to follow the pitch the
+    # note has snapped to, not the one it started on.
+    drop_x = spec.view.frame_to_x(2.0 * rate)
+    motion(spec, drop_x, y_of(62))
+    settle(win)
+    check(round(spec._dragged_note()[2]) == 62, f"dragged to {spec._dragged_note()[2]}")
+
+    # What the name alone puts on the canvas: drawn with it and without it,
+    # everything else identical.
+    original = SPEC.SpectrogramView._draw_melody_name
+    SPEC.SpectrogramView._draw_melody_name = lambda *args: None
+    try:
+        without = canvas_pixels(spec)
+    finally:
+        SPEC.SpectrogramView._draw_melody_name = original
+    painted = canvas_pixels(spec)
+
+    changed = np.any(painted != without, axis=2)
+    check(changed.any(), "the name put something on the canvas")
+
+    # It is drawn per lane, exactly as the ovals are, so measure it inside one
+    # lane rather than across the whole tall canvas.
+    lane = np.zeros(changed.shape, bool)
+    lane[int(top) : int(top + height)] = True
+    rows, columns = np.nonzero(changed & lane)
+    check(rows.size > 0, "in this channel's lane")
+    if rows.size:
+        tall = rows.max() - rows.min() + 1
+        wide = columns.max() - columns.min() + 1
+        check(tall >= 0.6 * SPEC.MELODY_NAME_PX,
+              f"and it is big: {tall} px for a {SPEC.MELODY_NAME_PX} px font")
+        # Centred on the note, which the drag has moved to 1.5-2.5 s at D4.
+        note = spec._dragged_note()
+        want_x = spec.view.frame_to_x((note[0] + note[1]) / 2 * rate)
+        want_y = y_of(note[2])
+        check(abs((columns.min() + columns.max()) / 2 - want_x) <= 3,
+              f"centred on the note in time: {(columns.min() + columns.max()) / 2:.0f}"
+              f" vs {want_x:.0f}")
+        check(abs((rows.min() + rows.max()) / 2 - want_y) <= 3,
+              f"and on its pitch: {(rows.min() + rows.max()) / 2:.0f} vs {want_y:.0f}")
+        print(f"    (name {wide}x{tall} px at the note's centre)")
+
+    # One per lane: the note itself is drawn in every channel's lane, and the
+    # name belongs to the note.
+    lanes_with_name = sum(
+        bool(changed[int(t) : int(t + h)].any())
+        for t, h in (spec.lane_geometry(y) for y in (1.0, top + height + 1.0))
+    )
+    check(lanes_with_name == doc.n_channels,
+          f"one name per lane: {lanes_with_name} of {doc.n_channels}")
+
+    shot(win, "25n-dragged-note-name-mid-drag")
+    print("shot 25n-dragged-note-name-mid-drag")
+
+    press(spec, drop_x, y_of(62), "release")
+    settle(win)
+    check(spec._melody_drag is None, "the drag is over")
+    check(round(editor.melody.notes[0][2]) == 62, "and the note landed on D4")
+
+    # Nothing is written when nothing is being dragged.
+    still = canvas_pixels(spec)
+    SPEC.SpectrogramView._draw_melody_name = lambda *args: None
+    try:
+        nameless = canvas_pixels(spec)
+    finally:
+        SPEC.SpectrogramView._draw_melody_name = original
+    check(np.array_equal(still, nameless),
+          "with no drag in progress the name is not drawn at all")
+
+
 @step("25n-split-a-note")
 def _(app, win):
     from fflewddur.core.midi import MidiOverlay

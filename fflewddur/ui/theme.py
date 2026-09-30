@@ -61,6 +61,12 @@ class Palette:
 
     #: A note being dragged, and the bin that appears to drop it in.
     melody_dragged: Color = rgba("#9dffc8", 0.55)
+
+    #: The dragged note's name, written across the middle of it.  Translucent,
+    #: because it sits over the very picture the note is being aimed against,
+    #: with a dark halo so it stays legible where that picture is bright.
+    melody_name: Color = rgba("#eaffef", 0.55)
+    melody_name_halo: Color = rgba("#0b0f14", 0.45)
     trash_face: Color = rgba("#1b2028", 0.92)
     trash_edge: Color = rgba("#8fa0b2", 0.7)
     trash_armed: Color = rgba("#c0392b", 0.92)
