@@ -66,7 +66,6 @@ class EditorView(Gtk.Box):
         self.overlay = None
         self.overlay_visible = True
         self.overlay_offset = 0.0
-        self.melody = None
         self.use_flats = False
         self._midi_updating = False
 
@@ -84,6 +83,7 @@ class EditorView(Gtk.Box):
 
         for signal in ("data-changed", "selection-changed", "cursor-changed"):
             document.connect(signal, lambda *_: self._refresh_info())
+        document.connect("melody-changed", self._on_melody_changed)
         for canvas in (self.waveform, self.spectrogram):
             canvas.connect("position-hovered", self._on_hover)
         self.spectrogram.connect("overlay-offset-changed", self._on_overlay_dragged)
@@ -342,15 +342,24 @@ class EditorView(Gtk.Box):
         self.overlay_offset = 0.0
         self._apply_overlay()
 
-    def set_melody(self, melody) -> None:
-        """Show detected notes over the analysis, or None to clear them."""
-        self.melody = melody
-        self.spectrogram.set_melody(melody)
-        self.emit("overlay-changed")
+    @property
+    def melody(self):
+        """The notes over the analysis; the document keeps them, for undo."""
+        return self.document.melody
 
-    def _on_melody_edited(self, _spectrogram, melody) -> None:
-        """A note was dragged or binned; the canvas has already redrawn."""
-        self.melody = melody
+    def set_melody(self, melody, label: str = "Edit Notes") -> None:
+        """Show notes over the analysis, or None to clear them.  Undoable."""
+        self.document.set_melody(melody, label)
+
+    def _on_melody_edited(self, _spectrogram, melody, label) -> None:
+        """A note was edited on the canvas; record it in the history."""
+        self.document.set_melody(melody, label)
+        # An edit that changed nothing pushes nothing, and the canvas is left
+        # holding an equal copy; give it back the document's own.
+        self.spectrogram.set_melody(self.document.melody)
+
+    def _on_melody_changed(self, _document) -> None:
+        self.spectrogram.set_melody(self.document.melody)
         self.emit("overlay-changed")
 
     def set_overlay_visible(self, visible: bool) -> None:

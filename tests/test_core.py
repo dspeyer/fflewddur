@@ -300,6 +300,78 @@ def test_echo_is_undoable_like_any_effect():
     assert np.array_equal(doc.samples, before)
 
 
+# --------------------------------------------------------------- melody
+
+
+def _melody(*notes):
+    from fflewddur.core.midi import MidiOverlay
+
+    return MidiOverlay(np.array(notes, dtype=np.float64).reshape(-1, 3))
+
+
+def test_melody_changes_are_undoable():
+    doc = make_doc()
+    seen = []
+    doc.connect("melody-changed", lambda *_: seen.append(doc.melody))
+    detected = _melody((0.1, 0.4, 60), (0.5, 0.9, 62))
+    moved = _melody((0.1, 0.4, 60), (0.5, 0.9, 64))
+
+    doc.set_melody(detected, "Detect Melody")
+    doc.set_melody(moved, "Move Note")
+    assert doc.undo_stack.undo_label == "Move Note"
+    doc.undo()
+    assert doc.melody is detected
+    doc.undo()
+    assert doc.melody is None
+    doc.redo()
+    doc.redo()
+    assert doc.melody is moved
+    assert seen == [detected, moved, detected, None, detected, moved]
+
+
+def test_unchanged_melody_is_not_an_edit():
+    doc = make_doc()
+    doc.set_melody(_melody((0.1, 0.4, 60)))
+    doc.set_melody(_melody((0.1, 0.4, 60)))  # an equal copy: a click, not a drag
+    doc.undo()
+    assert doc.melody is None and not doc.undo_stack.can_undo
+    doc.set_melody(None)
+    assert not doc.undo_stack.can_undo, "clearing nothing is not an edit"
+
+
+def test_melody_edits_never_dirty_the_file():
+    doc = make_doc(frames=5000)
+    doc.set_melody(_melody((0.01, 0.05, 60)))
+    assert not doc.is_dirty, "Save would not keep the notes, so do not ask"
+
+    doc.apply_to_region(0, 100, lambda a, r: a * 0.5, "Gain")
+    doc.undo_stack.mark_saved()
+    doc.set_melody(None)
+    doc.undo()
+    assert not doc.is_dirty, "undoing past a melody edit is still the saved audio"
+    doc.undo()
+    assert doc.is_dirty, "but undoing the gain is not"
+    doc.redo()
+    assert not doc.is_dirty
+
+
+def test_melody_edit_after_undo_keeps_the_save_point():
+    doc = make_doc(frames=5000)
+    doc.set_melody(_melody((0.01, 0.05, 60)))
+    doc.undo_stack.mark_saved()
+    doc.undo()
+    # Abandoning a melody edit leaves the audio as saved.
+    doc.set_melody(_melody((0.01, 0.05, 62)))
+    assert not doc.is_dirty
+
+    doc.apply_to_region(0, 100, lambda a, r: a * 0.5, "Gain")
+    doc.undo_stack.mark_saved()
+    doc.undo()
+    # Abandoning an audio edit does not.
+    doc.set_melody(None)
+    assert doc.is_dirty
+
+
 def test_echo_defaults_are_usable_without_asking():
     from fflewddur.dsp.effects import ECHO_RATIO, ECHO_SECONDS, echo
 

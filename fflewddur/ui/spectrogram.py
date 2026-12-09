@@ -136,11 +136,12 @@ class SpectrogramView(TimelineCanvas):
             None,
             (GObject.TYPE_DOUBLE,),
         ),
-        # A detected note was moved or thrown away; carries the new melody.
+        # A note was drawn, moved, resized, split or thrown away; carries
+        # the new melody and what to call the edit in the undo history.
         "melody-edited": (
             GObject.SignalFlags.RUN_FIRST,
             None,
-            (GObject.TYPE_PYOBJECT,),
+            (GObject.TYPE_PYOBJECT, GObject.TYPE_STRING),
         ),
     }
 
@@ -237,6 +238,10 @@ class SpectrogramView(TimelineCanvas):
 
     def set_melody(self, melody) -> None:
         """Notes found by detection, or None to take them off."""
+        if melody is not self._melody:
+            # Replaced under a drag (an undo, say): the index it holds now
+            # points into some other melody, so let go of it.
+            self._melody_drag = None
         self._melody = melody
         self.queue_draw()
 
@@ -367,12 +372,14 @@ class SpectrogramView(TimelineCanvas):
         return (begins + moved, ends + moved, float(number))
 
     def _finish_melody_drag(self):
-        """The melody as the drag leaves it: the note moved, or gone."""
+        """The melody as the drag leaves it, and what to call the edit."""
         index, _, _, mode = self._melody_drag
         notes = self._melody.notes
         if mode == "move" and self._over_trash(self._melody_x, self._melody_y):
             kept = np.delete(notes, index, axis=0)
+            label = "Delete Note"
         else:
+            label = {"draw": "Draw Note", "move": "Move Note"}.get(mode, "Resize Note")
             kept = notes.copy()
             kept[index] = self._dragged_note()
             # Dragged into a neighbour: a melody has one note at a time, so
@@ -381,7 +388,7 @@ class SpectrogramView(TimelineCanvas):
         self._melody_drag = None
         edited = MidiOverlay(kept)
         self._melody = edited
-        return edited
+        return edited, label
 
     def _split_note_at(self, x: float, y: float) -> bool:
         """Double-clicked on a detected note: break it in two.
@@ -403,7 +410,7 @@ class SpectrogramView(TimelineCanvas):
         )
         self._melody = edited
         self.queue_draw()
-        self.emit("melody-edited", edited)
+        self.emit("melody-edited", edited, "Split Note")
         return True
 
     def _visible_rect(self):
@@ -1021,9 +1028,9 @@ class SpectrogramView(TimelineCanvas):
             return True
         if self._melody_drag is not None and event.button == 1:
             self._melody_x, self._melody_y = event.x, event.y
-            edited = self._finish_melody_drag()
+            edited, label = self._finish_melody_drag()
             self.queue_draw()
-            self.emit("melody-edited", edited)
+            self.emit("melody-edited", edited, label)
             return True
         if self._offset_drag is not None and event.button == 1:
             self._drag_x = event.x

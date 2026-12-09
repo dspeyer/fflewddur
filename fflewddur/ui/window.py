@@ -569,7 +569,9 @@ class MainWindow(Gtk.ApplicationWindow):
             return  # still analysing; the lane says so
         document = editor.document
         start, end = document.selection_or_all()
-        editor.set_melody(detect_melody(cache, document.samplerate, start, end))
+        editor.set_melody(
+            detect_melody(cache, document.samplerate, start, end), "Detect Melody"
+        )
         self._update_actions()
 
     def _on_draw_notes_mode(self, action, state) -> None:
@@ -616,7 +618,7 @@ class MainWindow(Gtk.ApplicationWindow):
         except (NotesError, OSError) as error:
             dialogs.show_error(self, "Could not open the notes", str(error))
             return
-        editor.set_melody(notes)
+        editor.set_melody(notes, "Import Notes")
         self._update_actions()
 
     def _on_export_notes(self, *_args) -> None:
@@ -636,7 +638,7 @@ class MainWindow(Gtk.ApplicationWindow):
     def _on_clear_melody(self, *_args) -> None:
         editor = self.current_editor
         if editor is not None:
-            editor.set_melody(None)
+            editor.set_melody(None, "Clear Melody")
             self._update_actions()
 
     # ------------------------------------------------------------------

@@ -256,7 +256,7 @@ fflewddur/
   diagnostics.py    the System Information report
   core/             no GTK below this line, except GObject signals
     document.py     AudioDocument — buffer, selection, cursor, undo stack
-    undo.py         ReplaceRegion, the one primitive every edit is built from
+    undo.py         ReplaceRegion, the primitive every audio edit is built from
     peaks.py        multi-resolution min/max pyramid for drawing
     audio_io.py     libsndfile load/save
     midi.py         Standard MIDI files, reduced to notes on a timeline
@@ -292,7 +292,10 @@ Two ideas hold the rest together:
 remember what was there. Cut, paste, delete, trim, insert and every in-place
 effect are special cases, so undo/redo works for a feature the moment you add
 it. Effects are pure `(samples, samplerate) -> samples` functions and never
-touch the document.
+touch the document. The melody shares the same history through `SetMelody`, so
+detecting, drawing, dragging, splitting, binning and clearing notes all undo
+in line with the audio edits around them — but it is not saved with the
+audio, so those edits never mark the file unsaved.
 
 **Drawing reads the peak pyramid, not the buffer.** `peaks.py` keeps min/max
 decimations at 256× steps, so a redraw costs about one pixel column of work per

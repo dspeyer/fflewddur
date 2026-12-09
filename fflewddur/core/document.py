@@ -16,7 +16,7 @@ from gi.repository import GObject
 
 from . import audio_io
 from .peaks import PeakPyramid
-from .undo import ReplaceRegion, UndoStack
+from .undo import ReplaceRegion, SetMelody, UndoStack
 from .util import as_float_frames
 
 _untitled_counter = itertools.count(1)
@@ -32,6 +32,8 @@ class AudioDocument(GObject.GObject):
         "selection-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         # The edit cursor moved.
         "cursor-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        # The melody (notes detected, drawn or imported) changed.
+        "melody-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         # Title, path, dirty flag or undo availability changed.
         "state-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
@@ -54,6 +56,7 @@ class AudioDocument(GObject.GObject):
         self._revision = 0
         self._cursor = 0
         self._selection: tuple[int, int] | None = None
+        self._melody = None
         self.undo_stack = UndoStack(on_changed=self._on_history_changed)
 
     # ------------------------------------------------------------------
@@ -264,6 +267,22 @@ class AudioDocument(GObject.GObject):
         result = fn(self._samples[start:end].copy(), self.samplerate)
         self.replace_region(start, end, result, label)
 
+    @property
+    def melody(self):
+        """The notes over the analysis, a MidiOverlay, or None."""
+        return self._melody
+
+    def set_melody(self, melody, label: str = "Edit Notes") -> None:
+        """Undoable swap of the melody; nothing is pushed if nothing changed."""
+        if _same_melody(self._melody, melody):
+            return
+        self.undo_stack.push(self, SetMelody(self._melody, melody, label))
+
+    def _set_melody(self, melody) -> None:
+        """Swap in a melody.  Called by undo commands, not by views."""
+        self._melody = melody
+        self.emit("melody-changed")
+
     def undo(self) -> bool:
         return self.undo_stack.undo(self)
 
@@ -285,6 +304,12 @@ class AudioDocument(GObject.GObject):
 
     def _on_history_changed(self) -> None:
         self.emit("state-changed")
+
+
+def _same_melody(a, b) -> bool:
+    if a is None or b is None:
+        return a is b
+    return a.notes.shape == b.notes.shape and bool(np.all(a.notes == b.notes))
 
 
 def _match_channels(data: np.ndarray, channels: int) -> np.ndarray:

@@ -4,6 +4,8 @@ Every destructive edit in the app funnels through :class:`ReplaceRegion`, which
 swaps a span of frames for a different span and remembers what used to be
 there.  Cut, paste, delete, insert-silence and every in-place effect are all
 special cases of that one primitive, so undo works for free as features land.
+The other is :class:`SetMelody`, for the notes drawn over the analysis, which
+are part of the history but not of the file.
 """
 
 from __future__ import annotations
@@ -20,6 +22,9 @@ class Command:
     """A single reversible edit."""
 
     label = "Edit"
+    #: Whether this edit changes what Save writes.  One that does not is still
+    #: undoable, but undoing or redoing it never makes the file dirty.
+    dirties = True
 
     def apply(self, doc: "AudioDocument") -> None:
         raise NotImplementedError
@@ -106,6 +111,27 @@ class ReplaceRegion(Command):
         doc.cursor = self._cursor_before
 
 
+class SetMelody(Command):
+    """Swap the document's melody for another, `None` included.
+
+    The melody is not saved with the audio, so this never dirties the file:
+    a title marked unsaved over a change Save would not keep is a false alarm.
+    """
+
+    dirties = False
+
+    def __init__(self, before, after, label: str = "Edit Notes"):
+        self.label = label
+        self.before = before
+        self.after = after
+
+    def apply(self, doc: "AudioDocument") -> None:
+        doc._set_melody(self.after)
+
+    def revert(self, doc: "AudioDocument") -> None:
+        doc._set_melody(self.before)
+
+
 class UndoStack:
     """Linear undo history with a save-point marker."""
 
@@ -137,7 +163,15 @@ class UndoStack:
 
     @property
     def is_at_save_point(self) -> bool:
-        return self._index == self._save_index
+        """True if the audio is what was last saved.
+
+        Not just the index: edits that do not dirty (the melody) may lie
+        between here and the save point without the file differing.
+        """
+        if self._save_index < 0:
+            return False
+        low, high = sorted((self._index, self._save_index))
+        return not any(c.dirties for c in self._commands[low:high])
 
     def mark_saved(self) -> None:
         self._save_index = self._index
@@ -146,12 +180,17 @@ class UndoStack:
     def push(self, doc: "AudioDocument", command: Command) -> None:
         """Apply `command` and make it the new history head."""
         command.apply(doc)
-        del self._commands[self._index :]
         if self._save_index > self._index:
-            # The saved state now lives on an abandoned branch; it is no longer
-            # reachable by undoing, so the document can never be clean again
-            # until the next save.
-            self._save_index = -1
+            if any(c.dirties for c in self._commands[self._index : self._save_index]):
+                # The saved state now lives on an abandoned branch; it is no
+                # longer reachable by undoing, so the document can never be
+                # clean again until the next save.
+                self._save_index = -1
+            else:
+                # Only non-dirtying edits were abandoned, so the audio here is
+                # still the audio that was saved.
+                self._save_index = self._index
+        del self._commands[self._index :]
         self._commands.append(command)
         self._index += 1
         self._changed()
