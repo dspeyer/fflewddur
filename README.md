@@ -114,13 +114,18 @@ analysing sooner.
   humps with a hollow between, and a median would land on whichever hump won
   rather than in the middle where the note is.
 - Inspect ▸ Export LilyPond… — the detected notes as a score, greyed until
-  there are some. Nothing detects a beat, so the commonest note length is
-  taken to be a quarter — a tune is mostly made of its ordinary note — and
+  there are some. Nothing detects a beat, so the commonest time from one
+  note's start to the next is taken to be a quarter — a tune is mostly made
+  of its ordinary note, and where notes start is steadier than how long they
+  last, which staccato, breaths and detection's trimming all shorten — and
   every length is then rounded to the note values a score really uses: the
   powers of two and their dotted forms, nothing divided by three. Rounded by
   ratio rather than by difference, since being an eighth out matters to a
   sixteenth and not to a whole note. Gaps become rests, except gaps too small
-  to have been meant, and a note too long to spell is written tied. The file
+  to have been meant, and a note too long to spell is written tied. A dotted
+  note followed by a rest a third its length — a dotted quarter and an
+  eighth rest — is written as the one longer note, a half: that is a breath
+  taken out of the end of the note, not a rhythm. The file
   names the tempo it inferred, carries a treble or bass clef to suit the
   range, and leaves bar lines wherever 4/4 puts them, since no meter was
   detected. Accidentals follow View ▸ Flat Note Names, since the question a
@@ -413,7 +418,7 @@ powers of two rather than the allocation growing.
   slice by how sharp its peak is.
 - The LilyPond export has no meter, and a key only once you have rounded to
   one: neither is detected, so bar lines fall every four quarters, and until
-  Round to Key the accidentals follow View ▸ Flat Note Names. The beat is only the commonest note length, so a tune whose
+  Round to Key the accidentals follow View ▸ Flat Note Names. The beat is only the commonest time between starts, so a tune whose
   ordinary note is an eighth comes out written in quarters at half the tempo
   — right rhythm, wrong notation. Tuplets are never written, by request, so
   genuinely triplet playing is rounded to the nearest plain value.

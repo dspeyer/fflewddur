@@ -42,20 +42,25 @@ def test(fn):
 
 
 @test
-def test_the_commonest_length_becomes_the_quarter():
-    notes = [(0.0, 0.5, 60), (0.6, 1.1, 62), (1.2, 1.7, 64), (2.0, 3.0, 65)]
+def test_the_commonest_time_between_starts_becomes_the_quarter():
+    notes = [(0.0, 0.4, 60), (0.5, 0.9, 62), (1.0, 1.4, 64), (2.0, 3.0, 65)]
     assert abs(beat_of(notes) - 0.5) < 0.01, beat_of(notes)
 
 
 @test
-def test_lengths_that_are_merely_close_still_count_as_the_same():
-    """Nobody sings four notes of exactly one length."""
-    notes = [(0, 0.46, 60), (1, 0.98, 62), (2, 2.52, 64), (3, 3.48, 65), (4, 5.0, 67)]
-    notes = [(a, a + b, n) for a, b, n in [(0, 0.46, 60), (1, 0.52, 62),
-                                           (2, 0.48, 64), (3, 0.55, 65),
-                                           (4, 1.0, 67)]]
+def test_staccato_is_judged_by_where_notes_start_not_how_long_they_last():
+    """Short notes a half-second apart are quarters at 120, not sixteenths."""
+    notes = [(index * 0.5, index * 0.5 + 0.15, 60) for index in range(8)]
+    assert abs(beat_of(notes) - 0.5) < 0.01, beat_of(notes)
+
+
+@test
+def test_intervals_that_are_merely_close_still_count_as_the_same():
+    """Nobody sings four notes exactly a beat apart."""
+    starts = [0.0, 0.46, 0.98, 1.46, 2.01, 3.0]
+    notes = [(a, a + 0.3, 60) for a in starts]
     beat = beat_of(notes)
-    assert 0.45 < beat < 0.56, f"{beat:.3f} is not the length they mostly were"
+    assert 0.45 < beat < 0.56, f"{beat:.3f} is not the interval they mostly were"
 
 
 @test
@@ -64,7 +69,18 @@ def test_a_few_held_notes_do_not_set_the_beat():
     quick = [(index * 0.3, index * 0.3 + 0.25, 60) for index in range(8)]
     held = [(3.0, 4.2, 62), (4.5, 5.7, 64)]
     beat = beat_of(quick + held)
-    assert abs(beat - 0.25) < 0.05, f"{beat:.3f}, not the 0.25 most of them are"
+    assert abs(beat - 0.3) < 0.05, f"{beat:.3f}, not the 0.3 most of them are"
+
+
+@test
+def test_notes_out_of_order_are_measured_in_order():
+    notes = [(1.0, 1.2, 64), (0.0, 0.2, 60), (1.5, 1.7, 65), (0.5, 0.7, 62)]
+    assert abs(beat_of(notes) - 0.5) < 0.01, beat_of(notes)
+
+
+@test
+def test_one_note_is_measured_by_its_length():
+    assert abs(beat_of([(1.0, 1.6, 60)]) - 0.6) < 1e-9
 
 
 @test
@@ -193,7 +209,9 @@ def test_a_plain_tune_comes_out_as_a_plain_tune():
 
 @test
 def test_silence_between_notes_becomes_a_rest():
-    tune = [(0.0, 0.5, 60), (1.0, 1.5, 62)]
+    # Three notes a half-second apart set the beat; the fourth comes a beat
+    # late, and the beat it skipped is a quarter rest.
+    tune = [(0.0, 0.5, 60), (0.5, 1.0, 62), (1.0, 1.5, 64), (2.0, 2.5, 65)]
     assert "r4" in music(to_lilypond(tune)), to_lilypond(tune)
 
 
@@ -263,6 +281,50 @@ def test_notes_out_of_order_are_put_in_order():
 def test_a_tied_note_is_written_with_ties():
     score = to_lilypond([(0.0, 1.0, 60), (1.0, 7.0, 62)], beat=1.0)
     assert "d'1~ d'2" in score, score
+
+
+# ------------------------------------------------------------ clipped dots
+
+
+QUARTERS = [(0.0, 0.5, 60), (0.5, 1.0, 62), (1.0, 1.5, 64), (1.5, 2.0, 65)]
+
+
+@test
+def test_a_dotted_note_and_a_rest_a_third_its_length_are_one_longer_note():
+    # A dotted quarter, an eighth's silence, then on the beat again.
+    tune = QUARTERS + [(2.0, 2.75, 67), (3.0, 3.5, 65)]
+    written = music(to_lilypond(tune, beat=0.5))
+    assert "g'2 f'4" in written, written
+    assert "4." not in written and "r" not in written, written
+
+
+@test
+def test_a_dotted_half_and_a_quarter_rest_are_a_whole_note():
+    tune = QUARTERS + [(2.0, 3.5, 67), (4.0, 4.5, 65)]
+    written = music(to_lilypond(tune, beat=0.5))
+    assert "g'1 f'4" in written, written
+
+
+@test
+def test_a_tied_note_has_its_last_part_lengthened():
+    tune = QUARTERS + [(2.0, 4.75, 67), (5.0, 5.5, 65)]
+    written = music(to_lilypond(tune, beat=0.5))
+    assert "g'1~ g'2 f'4" in written, written
+
+
+@test
+def test_a_dotted_note_keeps_a_rest_of_any_other_length():
+    # A dotted quarter then a quarter rest: not a third, so both stay.
+    tune = QUARTERS + [(2.0, 2.75, 67), (3.25, 3.75, 65)]
+    written = music(to_lilypond(tune, beat=0.5))
+    assert "g'4. r4 f'4" in written, written
+
+
+@test
+def test_a_plain_note_keeps_its_rest():
+    tune = QUARTERS + [(2.0, 2.5, 67), (3.0, 3.5, 65)]
+    written = music(to_lilypond(tune, beat=0.5))
+    assert "g'4 r4 f'4" in written, written
 
 
 # -------------------------------------------------------------------- key

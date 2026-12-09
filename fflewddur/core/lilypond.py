@@ -3,9 +3,12 @@
 The notes come off the spectrogram as seconds and pitches, which is what was
 sung; a score wants beats and note values, which is what was meant.  Getting
 from one to the other needs a beat, and nothing here has detected one — so
-the beat is taken to be whatever note length is most common, on the reasoning
-that a tune is mostly made of its ordinary note, and that note is the one you
-would call a quarter.
+the beat is taken to be whatever time from one note's start to the next is
+most common, on the reasoning that a tune is mostly made of its ordinary
+note, and that note is the one you would call a quarter.  Starts rather than
+lengths, because a note's length is the least reliable thing about it: sung
+staccato or legato it is the same note value, detection trims both its ends,
+and a singer breathes in the tail of one note, not the attack of the next.
 
 Everything is then rounded to the note values a score actually uses: the
 powers of two and their dotted forms, and nothing stranger.  A performance
@@ -42,7 +45,7 @@ DURATIONS: tuple[tuple[float, str], ...] = (
 #: here a fifth of a beat apart and must not be given a rest between them.
 LEAST_REST = 0.3
 
-#: How far apart two note lengths can be and still count as the same one when
+#: How far apart two spans of time can be and still count as the same one when
 #: looking for the commonest.  A ratio, not a difference: an eighth and a
 #: quarter are as far apart as a quarter and a half.
 SAME_LENGTH = 1.3
@@ -65,25 +68,38 @@ FLAT_NAMES = ("c", "des", "d", "ees", "e", "f", "ges", "g", "aes", "a", "bes", "
 
 
 def beat_of(notes) -> float:
-    """The commonest note length in `notes`, in seconds.
+    """The commonest time from one note's start to the next, in seconds.
 
-    Commonest in the loose sense: each length is credited with every other
-    length within `SAME_LENGTH` of it, and the winner speaks for its cluster.
-    Sung notes of one written value vary by a good deal, so counting exact
-    matches would find nothing.
+    With fewer than two starts there is no such time, and the commonest note
+    length stands in: one note is still a score.
     """
-    lengths = np.asarray([end - start for start, end, _ in notes], dtype=float)
-    lengths = np.sort(lengths[lengths > 0])
-    if not len(lengths):
+    starts = np.sort(np.asarray([start for start, _, _ in notes], dtype=float))
+    intervals = np.diff(starts)
+    intervals = intervals[intervals > 0]
+    if len(intervals):
+        return _commonest(intervals)
+    return _commonest(np.asarray([end - start for start, end, _ in notes], dtype=float))
+
+
+def _commonest(spans: np.ndarray) -> float:
+    """The commonest of `spans`, in the loose sense.
+
+    Each span is credited with every other within `SAME_LENGTH` of it, and
+    the winner speaks for its cluster.  Sung notes of one written value vary
+    by a good deal, so counting exact matches would find nothing.
+    """
+    spans = np.sort(spans[spans > 0])
+    if not len(spans):
         return 0.0
 
-    # Each length against every other; the one with most company wins.  The
-    # lengths are sorted, so a tie goes to the shorter, which keeps a few
-    # held notes from setting the beat for a tune that is mostly quick.
-    ratios = lengths[:, None] / lengths[None, :]
+    # Each span against every other; the one with most company wins.  The
+    # spans are sorted, so a tie goes to the shorter, which keeps a few held
+    # notes — or the gaps where a phrase breathes — from setting the beat
+    # for a tune that is mostly quick.
+    ratios = spans[:, None] / spans[None, :]
     near = (ratios <= SAME_LENGTH) & (ratios >= 1.0 / SAME_LENGTH)
     best = int(np.argmax(near.sum(axis=1)))
-    return float(np.median(lengths[near[best]]))
+    return float(np.median(spans[near[best]]))
 
 
 def spell_duration(beats: float) -> list[str]:
@@ -147,8 +163,8 @@ def to_lilypond(
 ) -> str:
     """A LilyPond score for `notes`, as (start, end, midi) in seconds.
 
-    `beat` overrides the note length taken to be a quarter; without one it is
-    whatever length is commonest.  `flats` spells the black notes as flats
+    `beat` overrides the time taken to be a quarter; without one it is the
+    commonest time from one note's start to the next.  `flats` spells the black notes as flats
     rather than sharps — the same choice View ▸ Flat Note Names makes for what
     goes on screen, so a score agrees with the window it came from.  A `key`
     overrides it: the score gets that key signature, spelled to match.
@@ -158,20 +174,66 @@ def to_lilypond(
     if not notes or beat <= 0:
         return _wrap("", title, 0.0, "treble", key)
 
-    written: list[str] = []
+    # (pitch, values) per note and (None, values) per rest, spelled but not
+    # yet written, so that neighbours can be tidied against each other.
+    events: list[tuple[str | None, list[str]]] = []
     previous_end = notes[0][0]
     for start, end, number in notes:
         gap = (start - previous_end) / beat
         if gap >= LEAST_REST:
-            written.extend(f"r{value}" for value in spell_duration(gap))
-        pitch = spell_pitch(number, flats, key)
-        values = spell_duration((end - start) / beat)
-        written.append("~ ".join(f"{pitch}{value}" for value in values))
+            events.append((None, spell_duration(gap)))
+        events.append(
+            (spell_pitch(number, flats, key), spell_duration((end - start) / beat))
+        )
         previous_end = end
+
+    written: list[str] = []
+    for pitch, values in _without_clipped_dots(events):
+        if pitch is None:
+            written.extend(f"r{value}" for value in values)
+        else:
+            written.append("~ ".join(f"{pitch}{value}" for value in values))
 
     middle = float(np.median([n for _, _, n in notes]))
     clef = "bass" if middle < A4_MIDI - 9 else "treble"  # middle C
     return _wrap(_in_lines(written), title, beat, clef, key)
+
+
+def _without_clipped_dots(events):
+    """A dotted note and the rest after it, a third of its length, as one note.
+
+    A dotted quarter and an eighth rest add up to a half note, and that is
+    nearly always what was sung: the singer took a breath out of the end of
+    the note, and detection trimmed what was left.  Written as it came, the
+    score is full of dotted notes each with a little rest after it, which
+    reads as a rhythm nobody meant.  Writing the longer note keeps every bar
+    the same length.  Only the last part of a tied note is looked at, since
+    that is the part the rest follows.
+    """
+    beats_of = {name: value for value, name in DURATIONS}
+    name_of = {value: name for value, name in DURATIONS}
+    tidied: list[tuple[str | None, list[str]]] = []
+    skip = False
+    for index, (pitch, values) in enumerate(events):
+        if skip:
+            skip = False
+            continue
+        following = events[index + 1] if index + 1 < len(events) else None
+        if (
+            pitch is not None
+            and values[-1].endswith(".")
+            and following is not None
+            and following[0] is None
+            and len(following[1]) == 1
+        ):
+            dotted = beats_of[values[-1]]
+            longer = name_of.get(dotted * 4 / 3)
+            if beats_of[following[1][0]] * 3 == dotted and longer is not None:
+                tidied.append((pitch, values[:-1] + [longer]))
+                skip = True
+                continue
+        tidied.append((pitch, values))
+    return tidied
 
 
 def _in_lines(written: list[str], per_line: int = 8) -> str:
