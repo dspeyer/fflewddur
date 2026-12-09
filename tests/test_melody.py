@@ -19,6 +19,7 @@ from fflewddur.dsp.melody import (
     _a_weighting_db,
     detect_melody,
     merge_overlapping,
+    pitch_lean,
     quietest_moment,
     render_melody,
     split_note,
@@ -778,6 +779,22 @@ def test_notes_come_out_in_order_and_within_the_range_asked_for():
     assert starts == sorted(starts)
     assert all(n[0] >= 1.0 - SLICE_SECONDS for n in melody.notes), melody.notes
     assert all(n[1] <= 2.6 + SLICE_SECONDS for n in melody.notes), melody.notes
+
+
+def test_pitch_lean_says_which_way_a_note_was_sung():
+    """What rounding to a key needs to break its ties: the sign, reliably."""
+    for number, foi in ((69, FOI), (45, FOI)):  # inside the band, and below it
+        for cents in (-30, -20, 20, 30):
+            samples = played([(0.2, 1.4, number + cents / 100)], seconds=1.6, decay=1.0)
+            lean = pitch_lean(analysed(samples, foi=foi), RATE, 0.2, 1.4, number)
+            assert np.sign(lean) == np.sign(cents), (number, cents, lean)
+            assert abs(lean * 100 - cents) < 15, (number, cents, lean)
+
+
+def test_pitch_lean_of_nothing_is_unknown():
+    silence = np.zeros((RATE, 1), np.float32)
+    assert np.isnan(pitch_lean(analysed(silence), RATE, 0.1, 0.9, 69))
+    assert np.isnan(pitch_lean(None, RATE, 0.1, 0.9, 69))
 
 
 if __name__ == "__main__":

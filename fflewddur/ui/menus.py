@@ -199,6 +199,7 @@ def build_menubar() -> Gio.Menu:
         None,
         _section(
             ("_Detect Melody", "win.detect-melody"),
+            ("_Round to Key…", "win.round-to-key"),
             ("_Clear Melody", "win.clear-melody"),
         ),
     )

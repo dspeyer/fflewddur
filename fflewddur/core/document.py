@@ -309,6 +309,8 @@ class AudioDocument(GObject.GObject):
 def _same_melody(a, b) -> bool:
     if a is None or b is None:
         return a is b
+    if getattr(a, "key", None) != getattr(b, "key", None):
+        return False  # rounding notes already in the key still records it
     return a.notes.shape == b.notes.shape and bool(np.all(a.notes == b.notes))
 
 

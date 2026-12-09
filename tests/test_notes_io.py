@@ -11,6 +11,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from fflewddur.core.keys import Key  # noqa: E402
 from fflewddur.core.midi import DEFAULT_TEMPO_US, MidiOverlay  # noqa: E402
 from fflewddur.core.notes_io import (  # noqa: E402
     FORMAT,
@@ -284,6 +285,33 @@ def test_an_array_of_notes_can_be_written_without_an_overlay():
     """`to_json` takes what a caller has, which is sometimes just notes."""
     back = from_json(to_json(np.array(NOTES)))
     assert np.allclose(back.notes, overlay().notes), back.notes
+
+
+# -------------------------------------------------------------------- key
+
+
+@test
+def test_the_key_they_were_rounded_to_comes_back():
+    key = Key.parse("Bb", "minor")
+    back = from_json(to_json(overlay(key=key)))
+    assert back.key == key, back.key
+    assert json.loads(to_json(overlay(key=key)))["key"] == {
+        "tonic": "Bb", "scale": "minor"
+    }
+
+
+@test
+def test_notes_never_rounded_say_nothing_about_a_key():
+    assert "key" not in json.loads(to_json(overlay()))
+    assert from_json(to_json(overlay())).key is None
+
+
+@test
+def test_a_key_that_cannot_be_read_is_dropped_not_refused():
+    for bad in ('"C major"', '{"tonic": "H", "scale": "major"}',
+                '{"tonic": "C", "scale": "bebop"}'):
+        back = from_json('{"key": %s, "notes": [[0, 1, 60]]}' % bad)
+        assert back.key is None and len(back) == 1, bad
 
 
 def main() -> int:

@@ -16,7 +16,7 @@ from ..core.lilypond import to_lilypond
 from ..core.midi import MidiError, read_midi
 from ..core.notes_io import NotesError, read_notes, write_notes
 from ..dsp.align import best_offset
-from ..dsp.melody import detect_melody, render_melody
+from ..dsp.melody import detect_melody, pitch_lean, render_melody
 from ..dsp.pitch import pitch_shift
 from ..dsp.tuning import estimate_offset
 from ..dsp import EFFECTS_BY_ID
@@ -156,6 +156,7 @@ class MainWindow(Gtk.ApplicationWindow):
             "trim": self._on_trim,
             "detect-melody": self._on_detect_melody,
             "clear-melody": self._on_clear_melody,
+            "round-to-key": self._on_round_to_key,
             "export-lilypond": self._on_export_lilypond,
             "import-notes": self._on_import_notes,
             "export-notes": self._on_export_notes,
@@ -252,6 +253,7 @@ class MainWindow(Gtk.ApplicationWindow):
             "draw-notes": has_audio,
             "clear-melody": bool(editor is not None and editor.melody is not None),
             "export-lilypond": has_notes,
+            "round-to-key": has_notes,
             # Notes are read in seconds from the start of a document, so there
             # has to be one for them to be read against.
             "import-notes": has_doc,
@@ -569,9 +571,12 @@ class MainWindow(Gtk.ApplicationWindow):
             return  # still analysing; the lane says so
         document = editor.document
         start, end = document.selection_or_all()
-        editor.set_melody(
-            detect_melody(cache, document.samplerate, start, end), "Detect Melody"
-        )
+        detected = detect_melody(cache, document.samplerate, start, end)
+        if editor.melody is not None:
+            # The key is the tune's, not this reading of it: detecting again
+            # should not forget what it was rounded to.
+            detected.key = editor.melody.key
+        editor.set_melody(detected, "Detect Melody")
         self._update_actions()
 
     def _on_draw_notes_mode(self, action, state) -> None:
@@ -598,7 +603,10 @@ class MainWindow(Gtk.ApplicationWindow):
                 # question a score asks is the one View ▸ Flat Note Names
                 # answers.
                 to_lilypond(
-                    editor.melody.notes, title=document.name, flats=self._use_flats
+                    editor.melody.notes,
+                    title=document.name,
+                    flats=self._use_flats,
+                    key=editor.melody.key,
                 ),
                 encoding="utf-8",
             )
@@ -634,6 +642,28 @@ class MainWindow(Gtk.ApplicationWindow):
             write_notes(path, editor.melody, source=document.path or document.name)
         except OSError as error:
             dialogs.show_error(self, "Could not write the notes", str(error))
+
+    def _on_round_to_key(self, *_args) -> None:
+        """Pull every note outside a key onto the nearest one inside it."""
+        editor = self.current_editor
+        if editor is None or editor.melody is None or not len(editor.melody):
+            return
+        melody = editor.melody
+        key = dialogs.choose_key(self, melody.key)
+        if key is None:
+            return
+        rate = editor.document.samplerate
+        cache = editor.spectrogram.analysis
+        # Which way each note was really sung, for the ties; only the notes
+        # that will move need it.
+        leans = [
+            float("nan") if key.contains(number)
+            else pitch_lean(cache, rate, begins, ends, number)
+            for begins, ends, number in melody.notes
+        ]
+        rounded = melody.with_notes(key.round_notes(melody.notes, leans))
+        rounded.key = key
+        editor.set_melody(rounded, "Round to Key")
 
     def _on_clear_melody(self, *_args) -> None:
         editor = self.current_editor

@@ -372,6 +372,29 @@ def test_melody_edit_after_undo_keeps_the_save_point():
     assert doc.is_dirty
 
 
+def test_an_edited_melody_keeps_its_key():
+    from fflewddur.core.keys import Key
+
+    key = Key.parse("D", "minor")
+    melody = _melody((0.1, 0.4, 62))
+    melody.key = key
+    edited = melody.with_notes([(0.1, 0.4, 65)])
+    assert edited.key == key and edited.notes[0][2] == 65
+
+
+def test_rounding_notes_already_in_the_key_still_records_the_key():
+    from fflewddur.core.keys import Key
+
+    doc = make_doc()
+    doc.set_melody(_melody((0.1, 0.4, 60)))
+    keyed = doc.melody.with_notes(doc.melody.notes)
+    keyed.key = Key.parse("C", "major")
+    doc.set_melody(keyed, "Round to Key")
+    assert doc.melody.key == Key.parse("C", "major")
+    doc.undo()
+    assert doc.melody.key is None, "and undo forgets it again"
+
+
 def test_echo_defaults_are_usable_without_asking():
     from fflewddur.dsp.effects import ECHO_RATIO, ECHO_SECONDS, echo
 

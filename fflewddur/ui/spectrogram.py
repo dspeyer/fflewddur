@@ -312,10 +312,12 @@ class SpectrogramView(TimelineCanvas):
 
     def _melody_with(self, note):
         """This melody plus one note, and where that note sorted to."""
-        existing = (
-            self._melody.notes if self._melody is not None else np.zeros((0, 3))
-        )
-        overlay = MidiOverlay(np.concatenate([existing, [note]]))
+        if self._melody is None:
+            overlay = MidiOverlay([note])
+        else:
+            overlay = self._melody.with_notes(
+                np.concatenate([self._melody.notes, [note]])
+            )
         wanted = np.asarray(note, dtype=np.float64)
         index = int(np.flatnonzero(np.all(overlay.notes == wanted, axis=1))[0])
         return overlay, index
@@ -386,7 +388,7 @@ class SpectrogramView(TimelineCanvas):
             # they become one.
             kept = merge_overlapping(kept, index)
         self._melody_drag = None
-        edited = MidiOverlay(kept)
+        edited = self._melody.with_notes(kept)
         self._melody = edited
         return edited, label
 
@@ -403,7 +405,7 @@ class SpectrogramView(TimelineCanvas):
         # The press before this one took hold of the note.  Let go of it, or
         # the release still to come would finish that drag over the split.
         self._melody_drag = None
-        edited = MidiOverlay(
+        edited = self._melody.with_notes(
             split_note(
                 self._melody.notes, index, self._cache, self.document.samplerate
             )

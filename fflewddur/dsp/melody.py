@@ -577,6 +577,68 @@ def quietest_moment(cache, samplerate, begins, ends, number) -> float:
     return float(times[np.argmin(np.abs(times - middle))])
 
 
+#: How far either side of a named pitch to look for where it was really sung.
+#: A semitone: as far as either neighbour, which is where rounding to a key
+#: will want to send it.
+LEAN_CENTS = 100.0
+
+
+def pitch_lean(cache, samplerate, begins, ends, number) -> float:
+    """How far off its named pitch a note was sung, in semitones; NaN if unknown.
+
+    Detection names a note by rounding, and the rounding throws away which
+    way the singer leaned — which is just what deciding between the scale
+    notes either side of it needs.  Measured afresh from the analysis: each
+    slice's loudest row near the pitch, refined between rows, then averaged
+    the way `_name_of` averages, over the slices near the middle.
+    """
+    if cache is None or samplerate <= 0:
+        return float("nan")
+    inset = SPLIT_MARGIN * (ends - begins)
+    first, last = begins + inset, ends - inset
+    step_frames = max(1.0, SLICE_SECONDS * samplerate)
+    columns = int((last - first) * samplerate / step_frames)
+    if columns < 1:
+        return float("nan")
+
+    analyzer = cache.analyzer
+    rows = _cents_rows(analyzer, number, LEAN_CENTS)
+    if rows is None or rows[1] - rows[0] < 3:
+        return float("nan")
+    low_row, high_row = rows
+
+    start_frame = int(round(first * samplerate))
+    levels = None
+    for channel in range(cache.n_channels):
+        whole = cache.columns(channel, start_frame, step_frames, columns)
+        levels = whole if levels is None else np.maximum(levels, whole)
+    if levels is None or levels.size == 0:
+        return float("nan")
+
+    band = _to_db(analyzer, levels[low_row:high_row].astype(np.float64))
+    peak = np.argmax(band, axis=0)
+    at = np.arange(band.shape[1])
+    # A peak on the edge of the search is a neighbour's energy, not this
+    # note's, and a quiet one is nothing at all.
+    usable = (peak > 0) & (peak < len(band) - 1) & (band[peak, at] >= FLOOR_DB)
+    if not usable.any():
+        return float("nan")
+    peak, at = peak[usable], at[usable]
+
+    # Between rows by a parabola through the peak and its two neighbours:
+    # outside the band of interest a row is half a semitone, coarser than
+    # the lean being looked for.
+    left, centre, right = band[peak - 1, at], band[peak, at], band[peak + 1, at]
+    curve = left - 2.0 * centre + right
+    shift = np.where(curve < 0, 0.5 * (left - right) / np.where(curve < 0, curve, 1.0), 0.0)
+    frequency = analyzer.frequency_of_row(low_row + peak + np.clip(shift, -0.5, 0.5))
+    semitones = 12.0 * np.log2(np.asarray(frequency) / A4_HZ) + A4_MIDI - number
+
+    middle = float(np.median(semitones))
+    near = semitones[np.abs(semitones - middle) <= PITCH_LATCH]
+    return float(np.mean(near if len(near) else semitones))
+
+
 def _cents_rows(analyzer, number: float, cents: float) -> tuple[int, int] | None:
     """The half-open row range within `cents` of a named pitch."""
     frequency = A4_HZ * 2.0 ** ((number - A4_MIDI) / 12.0)

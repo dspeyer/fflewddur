@@ -55,10 +55,11 @@ SAME_LENGTH = 1.3
 #: running an older LilyPond.
 VERSION = "2.18.0"
 
-#: Nothing here detects a key, which is the one thing that would settle how to
-#: spell a black note, so the caller says which it wants and the default is
-#: sharps.  LilyPond's own names: -is for a sharp, -es for a flat, with the
-#: two irregular ones (ees, aes) as LilyPond writes them.
+#: Without a key — nothing detects one; Round to Key is where one comes from —
+#: there is nothing to settle how to spell a black note, so the caller says
+#: which it wants and the default is sharps.  LilyPond's own names: -is for a
+#: sharp, -es for a flat, with the two irregular ones (ees, aes) as LilyPond
+#: writes them.
 SHARP_NAMES = ("c", "cis", "d", "dis", "e", "f", "fis", "g", "gis", "a", "ais", "b")
 FLAT_NAMES = ("c", "des", "d", "ees", "e", "f", "ges", "g", "aes", "a", "bes", "b")
 
@@ -108,30 +109,54 @@ def spell_duration(beats: float) -> list[str]:
     return spelled
 
 
-def spell_pitch(number: float, flats: bool = False) -> str:
-    """A MIDI note number as LilyPond spells it, in absolute octaves."""
+def spell_pitch(number: float, flats: bool = False, key=None) -> str:
+    """A MIDI note number as LilyPond spells it, in absolute octaves.
+
+    With a `key`, spelled as that key spells it — B♭ in F major, A♯ in B
+    major — and `flats` is not consulted.
+    """
     whole = int(round(number))
-    name = (FLAT_NAMES if flats else SHARP_NAMES)[whole % 12]
+    alter = 0
+    if key is not None:
+        letter, alter = key.spelling()[whole % 12]
+        name = _lily_name(letter, alter)
+    else:
+        name = (FLAT_NAMES if flats else SHARP_NAMES)[whole % 12]
     # LilyPond's c' is middle C, which is MIDI 60; plain c is the octave
-    # below it.
-    octave = whole // 12 - 4
+    # below it.  The octave goes by the letter, not the sound: B♯3 sounds as
+    # C4 but is written in the octave below it.
+    octave = (whole - alter) // 12 - 4
     return name + ("'" * octave if octave > 0 else "," * -octave)
 
 
+def _lily_name(letter: str, alter: int) -> str:
+    return letter.lower() + ("is" * alter if alter > 0 else "es" * -alter)
+
+
+def key_signature(key) -> str:
+    """LilyPond's \\key line for `key`, e.g. "\\key fis \\minor"."""
+    return f"\\key {_lily_name(key.letter, key.alter)} \\{key.scale.lilypond_mode}"
+
+
 def to_lilypond(
-    notes, title: str = "", beat: float | None = None, flats: bool = False
+    notes,
+    title: str = "",
+    beat: float | None = None,
+    flats: bool = False,
+    key=None,
 ) -> str:
     """A LilyPond score for `notes`, as (start, end, midi) in seconds.
 
     `beat` overrides the note length taken to be a quarter; without one it is
     whatever length is commonest.  `flats` spells the black notes as flats
     rather than sharps — the same choice View ▸ Flat Note Names makes for what
-    goes on screen, so a score agrees with the window it came from.
+    goes on screen, so a score agrees with the window it came from.  A `key`
+    overrides it: the score gets that key signature, spelled to match.
     """
     notes = sorted((float(a), float(b), float(n)) for a, b, n in notes)
     beat = beat_of(notes) if beat is None else float(beat)
     if not notes or beat <= 0:
-        return _wrap("", title, 0.0, "treble")
+        return _wrap("", title, 0.0, "treble", key)
 
     written: list[str] = []
     previous_end = notes[0][0]
@@ -139,14 +164,14 @@ def to_lilypond(
         gap = (start - previous_end) / beat
         if gap >= LEAST_REST:
             written.extend(f"r{value}" for value in spell_duration(gap))
-        pitch = spell_pitch(number, flats)
+        pitch = spell_pitch(number, flats, key)
         values = spell_duration((end - start) / beat)
         written.append("~ ".join(f"{pitch}{value}" for value in values))
         previous_end = end
 
     middle = float(np.median([n for _, _, n in notes]))
     clef = "bass" if middle < A4_MIDI - 9 else "treble"  # middle C
-    return _wrap(_in_lines(written), title, beat, clef)
+    return _wrap(_in_lines(written), title, beat, clef, key)
 
 
 def _in_lines(written: list[str], per_line: int = 8) -> str:
@@ -157,12 +182,13 @@ def _in_lines(written: list[str], per_line: int = 8) -> str:
     return "\n".join(lines)
 
 
-def _wrap(body: str, title: str, beat: float, clef: str) -> str:
+def _wrap(body: str, title: str, beat: float, clef: str, key=None) -> str:
     tempo = int(round(60.0 / beat)) if beat > 0 else 0
     header = ""
     if title:
         header = f'\\header {{\n  title = "{_escaped(title)}"\n}}\n\n'
     marking = f"    \\tempo 4 = {tempo}\n" if tempo else ""
+    signature = f"    {key_signature(key)}\n" if key is not None else ""
     return (
         f'\\version "{VERSION}"\n\n'
         "% Written by Fflewddur from a detected melody.\n"
@@ -172,6 +198,7 @@ def _wrap(body: str, title: str, beat: float, clef: str) -> str:
         "\\score {\n"
         "  \\new Staff {\n"
         f"    \\clef {clef}\n"
+        f"{signature}"
         f"{marking}"
         f"{body}\n"
         "  }\n"

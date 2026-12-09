@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from fflewddur.core.keys import Key  # noqa: E402
 from fflewddur.core.lilypond import (  # noqa: E402
     LEAST_REST,
     VERSION,
@@ -262,6 +263,42 @@ def test_notes_out_of_order_are_put_in_order():
 def test_a_tied_note_is_written_with_ties():
     score = to_lilypond([(0.0, 1.0, 60), (1.0, 7.0, 62)], beat=1.0)
     assert "d'1~ d'2" in score, score
+
+
+# -------------------------------------------------------------------- key
+
+
+@test
+def test_a_key_puts_its_signature_on_the_staff():
+    score = to_lilypond([(0, 0.5, 66)], key=Key.parse("F#", "minor"))
+    assert "\\key fis \\minor" in score, score
+    assert score.index("\\clef") < score.index("\\key"), "after the clef"
+    assert "\\key" not in to_lilypond([(0, 0.5, 66)]), "and none without one"
+
+
+@test
+def test_a_key_spells_the_black_notes():
+    f_major = Key.parse("F", "major")
+    assert spell_pitch(70, flats=False, key=f_major) == "bes'"
+    assert spell_pitch(63, flats=False, key=f_major) == "ees'", "a stray one, as a flat"
+    assert spell_pitch(70, flats=True, key=Key.parse("B", "major")) == "ais'"
+
+
+@test
+def test_a_key_spells_past_the_white_notes_and_keeps_the_octave_right():
+    # The seventh of C♯ major is B♯: sounds as C5, written in octave 4.
+    assert spell_pitch(72, key=Key.parse("C#", "major")) == "bis'"
+    # The fourth of G♭ major is C♭: sounds as B4, written in octave 5.
+    assert spell_pitch(71, key=Key.parse("Gb", "major")) == "ces''"
+    # And a double sharp: F𝄪 in G♯ major sounds as G.
+    assert spell_pitch(67, key=Key.parse("G#", "major")) == "fisis'"
+
+
+@test
+def test_harmonic_minor_is_written_under_the_minor_signature():
+    score = to_lilypond([(0, 0.5, 68)], key=Key.parse("A", "harmonic-minor"))
+    assert "\\key a \\minor" in score
+    assert "gis'" in music(score)
 
 
 def main() -> int:

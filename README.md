@@ -180,11 +180,24 @@ analysing sooner.
   grows overtones, ramped in gradually: small speakers reproduce almost
   nothing down there, and a pure tone gives the ear nothing to reconstruct
   the pitch from.
+- Inspect ▸ Round to Key… (greyed until there are notes) — asks for a tonic,
+  typed (C, F#, Bb), and a scale: major and minor first, then harmonic and
+  melodic minor, the church modes and the two pentatonics. Every note outside
+  the key moves to the nearest note inside it. In major or minor that is
+  nearly always a tie — C♯ is a semitone from both C and D — so the tie goes
+  the way the note was really sung: detection rounded each note to a name and
+  threw that lean away, so it is measured again from the analysis. A lean
+  too slight to trust (under 10 cents), or none at all, sends it toward the
+  note before; with no note before, down. One undoable edit. The key is kept
+  with the notes — through later edits, re-detection and Export Notes — and
+  the LilyPond export is written in it: its signature on the staff, and every
+  note spelled as the key spells it, B♭ in F major and B♯ in C♯ major, with
+  any stray black note taking the signature's accidental.
 - File ▸ Import Notes… and Export Notes… (Ctrl+I and Ctrl+Shift+I, Export
   greyed until there are notes) — the set of notes as a JSON file of its own,
   so an evening of correcting a detection is not lost when the tab closes. It
   is the data structure spelled out: a start, an end and a pitch per note,
-  seconds and MIDI note numbers, one note per line so that two takes of the
+  seconds and MIDI note numbers, and the key they were last rounded to, one note per line so that two takes of the
   same tune can be diffed. Called Import and Export rather than Open and Save
   because the notes are a second file beside the audio and not the document —
   and because Open Notes would want the N that New has. The reader is more
@@ -207,7 +220,8 @@ analysing sooner.
   canvases share one time axis, one selection and one playhead.
 - View ▸ Flat Note Names (off by default, which is sharps) — a black note has
   two names and nothing here detects a key, which is the one thing that would
-  settle which to use, so it is your choice rather than a default dressed up
+  settle which to use (Round to Key gives the LilyPond export one, and then
+  the key decides there), so it is your choice rather than a default dressed up
   as an answer. Window-wide, like the waveform toggle, and it reaches
   everything that names a black note: the pointer readout, the name written
   across a note while it is dragged, and the LilyPond export, which would
@@ -261,6 +275,7 @@ fflewddur/
     audio_io.py     libsndfile load/save
     midi.py         Standard MIDI files, reduced to notes on a timeline
     notes_io.py     a set of notes as JSON, written strictly and read loosely
+    keys.py         scales, spelling by key, rounding notes into one
     lilypond.py     the same notes as a score: beats, note values, rests
     playback.py     engine interface + sounddevice and silent backends
     clipboard.py    the audio clipboard
@@ -396,16 +411,14 @@ powers of two rather than the allocation growing.
   it slices, so the average leans high. Averaging the humps rather than
   taking a median removed most of this, and the rest wants weighting each
   slice by how sharp its peak is.
-- The LilyPond export has no meter and no key. It cannot: neither is
-  detected, so bar lines fall every four quarters and accidentals are always
-  sharps. The beat is only the commonest note length, so a tune whose
+- The LilyPond export has no meter, and a key only once you have rounded to
+  one: neither is detected, so bar lines fall every four quarters, and until
+  Round to Key the accidentals follow View ▸ Flat Note Names. The beat is only the commonest note length, so a tune whose
   ordinary note is an eighth comes out written in quarters at half the tempo
   — right rhythm, wrong notation. Tuplets are never written, by request, so
   genuinely triplet playing is rounded to the nearest plain value.
 - Melody detection hears one note at a time: one row in the band, per slice.
-  Corrections to detected notes are not undoable — they are marks on the
-  analysis, not edits to the audio, and the undo stack belongs to the
-  document. Detecting again replaces them. Two notes at once and it reports whichever is louder, so it reads
+  Detecting again replaces the notes, as one undoable edit. Two notes at once and it reports whichever is louder, so it reads
   a tune, not a chord. It also cannot place a note more precisely than the
   analysis window at that pitch — a third of a second down in the melodic
   register — so the ends of each note are trimmed by half a window to put it
@@ -429,6 +442,7 @@ python3 tests/test_tuning.py        # tuning estimation, including the round tri
 python3 tests/test_melody.py        # detection, on synthesised playing
 python3 tests/test_lilypond.py      # notes to notation
 python3 tests/test_notes_io.py      # the notes file, and what it refuses
+python3 tests/test_keys.py          # scales, spelling, rounding into a key
 # or: pytest tests/
 ```
 

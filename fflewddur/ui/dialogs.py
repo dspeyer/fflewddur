@@ -9,6 +9,7 @@ from gi.repository import Gtk
 
 from .. import APP_NAME, __version__
 from ..core.audio_io import AUDIO_EXTENSIONS
+from ..core.keys import SCALES, Key
 from ..core.notes_io import NOTES_SUFFIX
 from ..core.util import format_shift
 from ..dsp import effects
@@ -320,6 +321,71 @@ def choose_echo(parent: Gtk.Window) -> dict | None:
         if dialog.run() != Gtk.ResponseType.ACCEPT:
             return None
         return {"seconds": delay.get_value(), "ratio": ratio.get_value()}
+    finally:
+        dialog.destroy()
+
+
+def choose_key(parent: Gtk.Window, key=None):
+    """Ask for a tonic and a scale to round the notes to.  None cancels.
+
+    The tonic is typed rather than picked: "F#" is quicker to type than to
+    find in a list of seventeen, and the spelling the person types — F♯ or
+    G♭ — is the one the score will use.
+    """
+    dialog = Gtk.Dialog(title="Round to Key", transient_for=parent, modal=True)
+    dialog.add_buttons(
+        "_Cancel", Gtk.ResponseType.CANCEL, "_Round", Gtk.ResponseType.ACCEPT
+    )
+    dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+
+    grid = Gtk.Grid(column_spacing=8, row_spacing=8)
+    grid.set_border_width(12)
+    tonic = Gtk.Entry(activates_default=True, width_chars=6)
+    tonic.set_text(key.tonic if key is not None else "C")
+    scale = Gtk.ComboBoxText()
+    for each in SCALES:
+        scale.append(each.id, each.label)
+    scale.set_active_id(key.scale_id if key is not None else SCALES[0].id)
+    for row, (label, widget) in enumerate((("Tonic:", tonic), ("Scale:", scale))):
+        grid.attach(Gtk.Label(label=label, xalign=1.0), 0, row, 1, 1)
+        grid.attach(widget, 1, row, 1, 1)
+
+    summary = Gtk.Label(xalign=0.0, wrap=True, max_width_chars=42)
+    summary.get_style_context().add_class("dim-label")
+    grid.attach(summary, 0, 2, 2, 1)
+    round_button = dialog.get_widget_for_response(Gtk.ResponseType.ACCEPT)
+
+    def chosen():
+        try:
+            return Key.parse(tonic.get_text(), scale.get_active_id())
+        except ValueError:
+            return None
+
+    def refresh(*_args):
+        wanted = chosen()
+        round_button.set_sensitive(wanted is not None)
+        if wanted is None:
+            summary.set_text("Type a note name: C, F#, Bb…")
+            return
+        notes = " ".join(
+            letter + {-2: "𝄫", -1: "♭", 0: "", 1: "♯", 2: "𝄪"}[alter]
+            for letter, alter in wanted.scale_spelling()
+        )
+        summary.set_text(
+            f"{notes}\nNotes outside these move to the nearest one; a tie "
+            "goes the way the note was sung."
+        )
+
+    tonic.connect("changed", refresh)
+    scale.connect("changed", refresh)
+    refresh()
+
+    dialog.get_content_area().add(grid)
+    dialog.show_all()
+    try:
+        if dialog.run() != Gtk.ResponseType.ACCEPT:
+            return None
+        return chosen()
     finally:
         dialog.destroy()
 

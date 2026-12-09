@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .keys import Key
 from .midi import DEFAULT_TEMPO_US, MidiOverlay
 
 #: Stamped into everything we write, and checked when it is there on the way
@@ -72,6 +73,9 @@ def to_json(melody, source=None) -> str:
         float(getattr(melody, "seconds_per_quarter", DEFAULT_TEMPO_US / 1e6)),
         TIME_DECIMALS,
     )
+    key = getattr(melody, "key", None)
+    if key is not None:
+        heading["key"] = key.to_dict()
 
     # Laid out by hand rather than by `indent=`, which puts every one of a
     # note's three numbers on a line of its own and turns a tune into a
@@ -138,7 +142,7 @@ def from_json(text, path=None) -> MidiOverlay:
     if isinstance(document, list):
         # A bare list of notes, with none of the wrapper.  The likeliest shape
         # for a file somebody generated themselves.
-        entries, seconds_per_quarter = document, DEFAULT_TEMPO_US / 1e6
+        entries, seconds_per_quarter, key = document, DEFAULT_TEMPO_US / 1e6, None
     elif isinstance(document, dict):
         _check_stamp(document)
         entries = document.get("notes")
@@ -147,12 +151,16 @@ def from_json(text, path=None) -> MidiOverlay:
         if not isinstance(entries, list):
             raise NotesError('"notes" is not a list of notes')
         seconds_per_quarter = _quarter_of(document)
+        key = _key_of(document)
     else:
         raise NotesError("the file holds no notes")
 
     notes = [_one_note(entry, index) for index, entry in enumerate(entries)]
     return MidiOverlay(
-        np.array(notes, dtype=np.float64).reshape(-1, 3), path, seconds_per_quarter
+        np.array(notes, dtype=np.float64).reshape(-1, 3),
+        path,
+        seconds_per_quarter,
+        key,
     )
 
 
@@ -181,6 +189,19 @@ def _quarter_of(document: dict) -> float:
         if math.isfinite(value) and value > 0:
             return float(value)
     return DEFAULT_TEMPO_US / 1e6
+
+
+def _key_of(document: dict):
+    """The key the notes were last rounded to, or None.
+
+    Like the quarter note, a fact about the notes rather than the notes
+    themselves: one that cannot be read is dropped, not refused, and the
+    LilyPond export falls back to spelling without it.
+    """
+    try:
+        return Key.from_dict(document["key"]) if "key" in document else None
+    except ValueError:
+        return None
 
 
 def _one_note(entry, index: int) -> list[float]:

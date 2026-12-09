@@ -35,6 +35,7 @@ class MidiOverlay:
         notes: np.ndarray,
         path: Path | None = None,
         seconds_per_quarter: float = DEFAULT_TEMPO_US / 1e6,
+        key=None,
     ):
         #: (n, 3) of start seconds, end seconds, note number; sorted by start.
         self.notes = np.asarray(notes, dtype=np.float64).reshape(-1, 3)
@@ -45,6 +46,14 @@ class MidiOverlay:
         #: tempo later still report the first one; it is a yardstick for how
         #: far things may be nudged, not a claim about the whole piece.
         self.seconds_per_quarter = float(seconds_per_quarter)
+        #: The `keys.Key` these were last rounded to, if any.  It travels with
+        #: the notes so that undo takes it back with them, and so that a score
+        #: written from them can be written in it.
+        self.key = key
+
+    def with_notes(self, notes) -> "MidiOverlay":
+        """Different notes, everything else about them kept."""
+        return MidiOverlay(notes, self.path, self.seconds_per_quarter, self.key)
 
     @property
     def name(self) -> str:
