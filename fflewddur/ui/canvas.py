@@ -291,6 +291,11 @@ class TimelineCanvas(Gtk.DrawingArea):
                 self.view.zoom_by(1.25 if dy > 0 else 0.8, event.x)
             return True
 
+        # Shift turns a vertical wheel sideways.  GTK only does this inside
+        # a ScrolledWindow, and the time axis is ours, not an adjustment.
+        if event.state & Gdk.ModifierType.SHIFT_MASK and not dx:
+            dx, dy = dy, 0.0
+
         if dx:
             self.view.scroll_by_pixels(dx * self.get_allocated_width() * 0.15)
             return True

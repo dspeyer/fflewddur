@@ -459,7 +459,9 @@ class SpectrogramView(TimelineCanvas):
         cr.stroke()
 
         icon = icons.themed(
-            "user-trash-full-symbolic" if armed else "user-trash-symbolic", 24
+            "user-trash-full-symbolic" if armed else "user-trash-symbolic",
+            24,
+            PALETTE.trash_icon_armed if armed else PALETTE.trash_icon,
         )
         if icon is not None:
             cr.save()

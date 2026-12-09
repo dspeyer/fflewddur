@@ -71,6 +71,8 @@ class Palette:
     trash_edge: Color = rgba("#8fa0b2", 0.7)
     trash_armed: Color = rgba("#c0392b", 0.92)
     trash_armed_edge: Color = rgba("#ff8a7a", 0.95)
+    trash_icon: Color = rgba("#b9c6d4")
+    trash_icon_armed: Color = rgba("#ffffff")
 
     #: The amount shown while a transpose is being dragged out.
     transpose_readout: Color = rgba("#ffd479")
