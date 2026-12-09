@@ -49,20 +49,12 @@ _OUTLINE_WIDTH = 1.0 / 14.0
 _NOTES_BOX = (0.46, 0.34, 0.50, 0.62)
 
 
-def themed(name: str, size: int, color=None):
-    """A themed icon as a pixbuf, or None if this theme has not got it.
-
-    A symbolic icon left to itself takes the theme's foreground colour, which
-    on a light theme is near-black and vanishes on our dark canvas; `color`
-    (an RGBA tuple) recolours it.
-    """
+def themed(name: str, size: int):
+    """A themed icon as a pixbuf, or None if this theme has not got it."""
     try:
-        theme = Gtk.IconTheme.get_default()
-        if color is None:
-            return theme.load_icon(name, size, 0)
-        info = theme.lookup_icon(name, size, 0)
-        if info is None:
-            return None
+        return Gtk.IconTheme.get_default().load_icon(name, size, 0)
+    except Exception:
+        return None
         pixbuf, _ = info.load_symbolic(Gdk.RGBA(*color), None, None, None)
         return pixbuf
     except Exception:

@@ -31,7 +31,6 @@ from ..core.util import (
 )
 from ..dsp.melody import MIN_NOTE_SECONDS, merge_overlapping, split_note
 from ..dsp.spectrogram import FOI_MIN_OCTAVES, SpectrogramAnalyzer, SpectrogramCache
-from . import icons
 from .canvas import EDGE_GRAB_PX, TimelineCanvas
 from .colormap import intensity_to_cairo_rgb24
 from .theme import PALETTE, set_source
@@ -458,21 +457,45 @@ class SpectrogramView(TimelineCanvas):
         cr.set_line_width(1.5)
         cr.stroke()
 
-        icon = icons.themed(
-            "user-trash-full-symbolic" if armed else "user-trash-symbolic",
-            24,
+        self._draw_bin_glyph(
+            cr,
+            left + width / 2.0,
+            top + height / 2.0,
             PALETTE.trash_icon_armed if armed else PALETTE.trash_icon,
         )
-        if icon is not None:
-            cr.save()
-            Gdk.cairo_set_source_pixbuf(
-                cr,
-                icon,
-                left + (width - icon.get_width()) / 2.0,
-                top + (height - icon.get_height()) / 2.0,
-            )
-            cr.paint()
-            cr.restore()
+
+    @staticmethod
+    def _draw_bin_glyph(cr, cx: float, cy: float, color) -> None:
+        """A dustbin drawn in strokes, centred on (cx, cy).
+
+        Not the theme's icon: that is a 24-pixel bitmap of hairlines, which
+        all but disappears on a dense display.  Strokes in logical units
+        scale with the screen and stay as heavy as they are drawn here.
+        """
+        cr.save()
+        set_source(cr, color)
+        cr.set_line_width(2.5)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+
+        # Lid, and the handle on top of it.
+        cr.move_to(cx - 14, cy - 10)
+        cr.line_to(cx + 14, cy - 10)
+        cr.move_to(cx - 5, cy - 10)
+        cr.line_to(cx - 5, cy - 14)
+        cr.line_to(cx + 5, cy - 14)
+        cr.line_to(cx + 5, cy - 10)
+        # Body, narrowing a little towards the bottom.
+        cr.move_to(cx - 11, cy - 6)
+        cr.line_to(cx - 9, cy + 15)
+        cr.line_to(cx + 9, cy + 15)
+        cr.line_to(cx + 11, cy - 6)
+        # Ribs.
+        for dx in (-4.5, 0.0, 4.5):
+            cr.move_to(cx + dx, cy - 2)
+            cr.line_to(cx + dx * 0.9, cy + 11)
+        cr.stroke()
+        cr.restore()
 
     # -- drawing --------------------------------------------------------
 
