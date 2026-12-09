@@ -2,14 +2,9 @@
 
 A GTK audio editor in Python, with the audio work done in numpy.
 
-Named for Fflewddur Fflam, the bard of Prydain whose harp strings snapped
-whenever he stretched the truth — and for the FFT, which it now leans on: the
-spectrogram is what you get when you open a file, and the waveform is the
-optional second opinion.
-
-This is the framework, not the finished app: the shell, the document model, the
-two canvases and the edit/undo machinery are real and working; the effects are
-deliberate placeholders.
+Named for Fflewddur Fflam, the bard of Prydain — and for the FFT, which it
+leans on: the spectrogram is what you get when you open a file, and the
+waveform is the optional second opinion.
 
 ## Running
 
